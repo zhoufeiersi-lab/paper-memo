@@ -12,6 +12,8 @@ export interface MemoTask {
   endTime?: string;
   /** 是否在开始时间弹出提醒（true = 开始时提醒，false = 不提醒） */
   remindAtStart?: boolean;
+  /** 局部单独设置的提醒声音 ID；为空时跟随全局默认声音（局部优先级高于全局） */
+  soundId?: string;
   /** 创建时间戳（毫秒） */
   createdAt: number;
 }
@@ -20,4 +22,5 @@ export interface TaskScheduleInput {
   startTime?: string;
   endTime?: string;
   remindAtStart?: boolean;
+  soundId?: string;
 }

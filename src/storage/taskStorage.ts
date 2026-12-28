@@ -42,10 +42,13 @@ function normalizeSchedule(schedule?: TaskScheduleInput): TaskScheduleInput {
   const startTime = normalizeTimeValue(schedule?.startTime);
   const endTime = startTime ? normalizeTimeValue(schedule?.endTime) : undefined;
   const remindAtStart = Boolean(startTime && schedule?.remindAtStart);
+  const rawSoundId = typeof schedule?.soundId === 'string' ? schedule.soundId.trim() : '';
+  const soundId = remindAtStart && rawSoundId ? rawSoundId : undefined;
   return {
     ...(startTime ? { startTime } : {}),
     ...(endTime ? { endTime } : {}),
     ...(startTime ? { remindAtStart } : {}),
+    ...(soundId ? { soundId } : {}),
   };
 }
 
@@ -66,6 +69,7 @@ function sanitizeTask(item: MemoTask): MemoTask {
     startTime: typeof item.startTime === 'string' ? item.startTime : undefined,
     endTime: typeof item.endTime === 'string' ? item.endTime : undefined,
     remindAtStart: typeof item.remindAtStart === 'boolean' ? item.remindAtStart : false,
+    soundId: typeof item.soundId === 'string' ? item.soundId : undefined,
   });
 
   return {

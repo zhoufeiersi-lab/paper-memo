@@ -1,18 +1,31 @@
 import { FormEvent, useEffect, useState } from 'react';
 import { validateTimeRange } from '../storage/taskStorage';
+import { CustomSoundMeta } from '../types/sound';
 import { MemoTask, TaskScheduleInput } from '../types/task';
+import { SoundSelectorRow } from './SoundSelectorRow';
 
 interface TaskEditorModalProps {
   task: MemoTask;
+  defaultSoundId: string;
+  customSounds: CustomSoundMeta[];
   onSave: (taskId: string, title: string, schedule: TaskScheduleInput) => void;
+  onOpenSoundManager: () => void;
   onClose: () => void;
 }
 
-export function TaskEditorModal({ task, onSave, onClose }: TaskEditorModalProps) {
+export function TaskEditorModal({
+  task,
+  defaultSoundId,
+  customSounds,
+  onSave,
+  onOpenSoundManager,
+  onClose,
+}: TaskEditorModalProps) {
   const [title, setTitle] = useState(task.title);
   const [startTime, setStartTime] = useState(task.startTime ?? '');
   const [endTime, setEndTime] = useState(task.endTime ?? '');
   const [remindAtStart, setRemindAtStart] = useState(Boolean(task.remindAtStart));
+  const [soundId, setSoundId] = useState<string | undefined>(task.soundId);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
@@ -30,6 +43,7 @@ export function TaskEditorModal({ task, onSave, onClose }: TaskEditorModalProps)
     if (!nextStart) {
       setEndTime('');
       setRemindAtStart(false);
+      setSoundId(undefined);
     } else if (!hadStart) {
       setRemindAtStart(true);
     }
@@ -39,6 +53,7 @@ export function TaskEditorModal({ task, onSave, onClose }: TaskEditorModalProps)
     setStartTime('');
     setEndTime('');
     setRemindAtStart(false);
+    setSoundId(undefined);
     setErrorMsg(null);
   };
 
@@ -58,9 +73,12 @@ export function TaskEditorModal({ task, onSave, onClose }: TaskEditorModalProps)
       startTime: startTime || undefined,
       endTime: endTime || undefined,
       remindAtStart: Boolean(startTime && remindAtStart),
+      soundId: startTime && remindAtStart ? soundId : undefined,
     });
     onClose();
   };
+
+  const isReminderEnabled = Boolean(startTime && remindAtStart);
 
   return (
     <div
@@ -150,18 +168,18 @@ export function TaskEditorModal({ task, onSave, onClose }: TaskEditorModalProps)
           <div className="reminder-segmented" role="radiogroup" aria-label="提醒方式">
             <button
               type="button"
-              className={`seg-btn ${startTime && remindAtStart ? 'is-active' : ''}`}
+              className={`seg-btn ${isReminderEnabled ? 'is-active' : ''}`}
               disabled={!startTime}
               onClick={() => setRemindAtStart(true)}
-              aria-pressed={Boolean(startTime && remindAtStart)}
+              aria-pressed={isReminderEnabled}
             >
               开始时提醒
             </button>
             <button
               type="button"
-              className={`seg-btn ${!startTime || !remindAtStart ? 'is-active' : ''}`}
+              className={`seg-btn ${!isReminderEnabled ? 'is-active' : ''}`}
               onClick={() => setRemindAtStart(false)}
-              aria-pressed={!startTime || !remindAtStart}
+              aria-pressed={!isReminderEnabled}
             >
               不提醒
             </button>
@@ -170,6 +188,17 @@ export function TaskEditorModal({ task, onSave, onClose }: TaskEditorModalProps)
             <p className="editor-hint">选好「开始时间」后，就可以开启到点提醒。</p>
           )}
         </div>
+
+        {isReminderEnabled && (
+          <SoundSelectorRow
+            value={soundId}
+            defaultSoundId={defaultSoundId}
+            customSounds={customSounds}
+            labelId="editor-sound-label"
+            onChange={setSoundId}
+            onOpenSoundManager={onOpenSoundManager}
+          />
+        )}
 
         {errorMsg && <p className="form-error-hint">{errorMsg}</p>}
 

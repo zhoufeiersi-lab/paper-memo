@@ -2,6 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { buildUpcomingAndroidNotifications } from '../reminders/nativeNotifications';
 import { findDueReminders } from '../reminders/reminderService';
 import {
+  loadCustomSounds,
+  loadSoundSettings,
+  resolveEffectiveSoundId,
+  saveCustomSounds,
+  saveSoundSettings,
+} from './soundStorage';
+import {
   addTask,
   deleteTask,
   getTasksForDate,
@@ -116,5 +123,65 @@ describe('本地备忘录核心读写与提醒体验', () => {
     expect(scheduled).toHaveLength(1);
     expect(scheduled[0].body).toContain('下午两点开会');
     expect(scheduled[0].body).toContain('14:00 - 15:00');
+  });
+
+  it('提醒声音支持全局默认与局部覆盖（局部优先级最高），且刷新后配置保留', () => {
+    const storage = createMemoryStorage();
+
+    // 1. 保存全局默认铃声与自定义录音元数据
+    const customSounds = [
+      {
+        id: 'custom:recording-abc123',
+        name: '记得按时吃药',
+        source: 'recording' as const,
+        mimeType: 'audio/webm',
+        durationSec: 4,
+        createdAt: 1000,
+      },
+    ];
+    saveSoundSettings({ defaultSoundId: 'builtin:windbell' }, storage);
+    saveCustomSounds(customSounds, storage);
+
+    // 2. 新建两条任务：一条跟随全局，一条局部单独绑定自定义录音
+    let tasks = addTask([], '2026-12-28', '普通会议', {
+      startTime: '10:00',
+      remindAtStart: true,
+    });
+    tasks = addTask(tasks, '2026-12-28', '吃药提醒', {
+      startTime: '12:00',
+      remindAtStart: true,
+      soundId: 'custom:recording-abc123',
+    });
+    saveTasks(tasks, storage);
+
+    // 3. 重新读取并校验优先级：局部 > 全局
+    const reloadedSettings = loadSoundSettings(storage);
+    const reloadedSounds = loadCustomSounds(storage);
+    const reloadedTasks = loadTasks(storage);
+
+    expect(reloadedSettings.defaultSoundId).toBe('builtin:windbell');
+    expect(reloadedSounds).toHaveLength(1);
+
+    const normalEffective = resolveEffectiveSoundId(
+      reloadedTasks[0].soundId,
+      reloadedSettings.defaultSoundId,
+      reloadedSounds
+    );
+    const customEffective = resolveEffectiveSoundId(
+      reloadedTasks[1].soundId,
+      reloadedSettings.defaultSoundId,
+      reloadedSounds
+    );
+
+    expect(normalEffective).toBe('builtin:windbell');
+    expect(customEffective).toBe('custom:recording-abc123');
+
+    // 4. 若该录音被删除，任务自动安全回退到全局默认声音
+    const fallbackEffective = resolveEffectiveSoundId(
+      reloadedTasks[1].soundId,
+      reloadedSettings.defaultSoundId,
+      []
+    );
+    expect(fallbackEffective).toBe('builtin:windbell');
   });
 });

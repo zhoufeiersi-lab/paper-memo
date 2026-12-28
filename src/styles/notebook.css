@@ -209,6 +209,34 @@ body,
   color: var(--ink-muted);
 }
 
+.header-right-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sound-header-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid var(--paper-border);
+  background: rgba(255, 253, 248, 0.85);
+  color: var(--ink-primary);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+
+.sound-header-btn:hover {
+  background: #fffdf8;
+  border-color: var(--accent-check);
+  color: var(--accent-check);
+}
+
 .android-perm-bar {
   margin-top: 10px;
   padding: 8px 10px;
@@ -395,8 +423,23 @@ body,
   background-color: rgba(42, 36, 30, 0.045);
 }
 
+.task-sound-chip {
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 6px;
+  line-height: 1.4;
+  color: var(--accent-terracotta);
+  background-color: var(--accent-terracotta-soft);
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .task-row.is-completed .task-time-chip,
-.task-row.is-completed .task-remind-chip {
+.task-row.is-completed .task-remind-chip,
+.task-row.is-completed .task-sound-chip {
   opacity: 0.6;
 }
 
@@ -1051,4 +1094,386 @@ body,
   font-weight: 600;
   padding: 6px 14px;
   cursor: pointer;
+}
+
+/* 局部任务声音选择器 */
+.task-sound-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 4px;
+  border-top: 1px dashed var(--paper-rule);
+}
+
+.task-sound-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sound-manage-link {
+  border: none;
+  background: transparent;
+  color: var(--accent-terracotta);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 2px 4px;
+}
+
+.task-sound-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sound-select-input {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  padding: 0 10px;
+  border: 1.5px solid var(--paper-border);
+  border-radius: 9px;
+  background-color: #fffdf8;
+  color: var(--ink-primary);
+  font-family: inherit;
+  font-size: 13.5px;
+  outline: none;
+}
+
+.sound-select-input:focus {
+  border-color: var(--accent-check);
+}
+
+/* 提醒声音管理弹窗 */
+.sound-sheet {
+  width: 100%;
+  max-width: 380px;
+  max-height: 84vh;
+  background-color: var(--paper-bg);
+  border: 1.5px solid var(--paper-border);
+  border-radius: 16px;
+  box-shadow: 0 16px 36px rgba(42, 36, 30, 0.24);
+  padding: 16px 16px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sound-intro {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ink-secondary);
+}
+
+.sound-create-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sound-action-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.sound-action-btn {
+  border: 1.5px solid var(--paper-border);
+  border-radius: 12px;
+  background: #fffdf8;
+  padding: 10px 10px;
+  text-align: left;
+  font-family: inherit;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.sound-action-btn.is-record {
+  border-color: rgba(184, 86, 56, 0.35);
+  background-color: #fff9f5;
+}
+
+.sound-action-btn.is-record:hover {
+  border-color: var(--accent-terracotta);
+}
+
+.sound-action-btn.is-import:hover {
+  border-color: var(--accent-check);
+}
+
+.sound-action-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
+.sound-action-btn.is-record .sound-action-title {
+  color: var(--accent-terracotta);
+}
+
+.sound-action-btn.is-import .sound-action-title {
+  color: var(--accent-check);
+}
+
+.sound-action-sub {
+  font-size: 11.5px;
+  color: var(--ink-muted);
+}
+
+.sr-only-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.recording-live-box {
+  background: #fff7f4;
+  border: 1.5px solid rgba(184, 86, 56, 0.45);
+  border-radius: 12px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.recording-live-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.recording-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background-color: #d03e2f;
+  animation: rec-pulse 1s infinite ease-in-out;
+}
+
+@keyframes rec-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.85);
+  }
+}
+
+.recording-timer {
+  font-size: 14px;
+  font-weight: 700;
+  color: #b43326;
+}
+
+.recording-name-input {
+  width: 100%;
+  height: 38px;
+  padding: 0 10px;
+  border: 1px solid rgba(184, 86, 56, 0.35);
+  border-radius: 9px;
+  background: #ffffff;
+  color: var(--ink-primary);
+  font-family: inherit;
+  font-size: 14px;
+  outline: none;
+}
+
+.recording-live-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.recording-stop-btn {
+  border: none;
+  border-radius: 999px;
+  background-color: #c23f31;
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 6px 14px;
+  cursor: pointer;
+}
+
+.sound-status-hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--accent-check);
+  font-weight: 500;
+}
+
+.sound-scroll-body {
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-right: 2px;
+}
+
+.sound-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sound-group-title {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ink-secondary);
+}
+
+.sound-empty-tip {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background-color: rgba(42, 36, 30, 0.04);
+  font-size: 12.5px;
+  color: var(--ink-muted);
+}
+
+.sound-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sound-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--paper-border);
+  background-color: #fffdf8;
+}
+
+.sound-row.is-default {
+  border-color: rgba(47, 105, 76, 0.45);
+  background-color: rgba(47, 105, 76, 0.06);
+}
+
+.sound-row-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sound-row-name-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sound-source-tag {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 5px;
+  flex-shrink: 0;
+}
+
+.sound-source-tag.is-recording {
+  background-color: var(--accent-terracotta-soft);
+  color: var(--accent-terracotta);
+}
+
+.sound-source-tag.is-file {
+  background-color: rgba(47, 105, 76, 0.12);
+  color: var(--accent-check);
+}
+
+.sound-row-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sound-row-desc {
+  font-size: 11.5px;
+  color: var(--ink-muted);
+}
+
+.sound-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.sound-mini-btn {
+  border: 1px solid var(--paper-border);
+  background: #fffdf8;
+  color: var(--ink-primary);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 5px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.sound-mini-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.sound-default-btn {
+  border: 1px solid var(--paper-border);
+  background: #f5efe2;
+  color: var(--ink-secondary);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 5px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.sound-default-btn.is-selected {
+  border-color: var(--accent-check);
+  background-color: var(--accent-check);
+  color: #ffffff;
+}
+
+.sound-del-btn {
+  width: 26px;
+  height: 26px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: 16px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.sound-del-btn:hover {
+  background-color: var(--danger-soft);
+  color: var(--danger-ink);
 }

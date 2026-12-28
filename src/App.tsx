@@ -1,6 +1,8 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { DatePickerModal } from './components/DatePickerModal';
 import { ReminderBanner } from './components/ReminderBanner';
+import { SoundSelectorRow } from './components/SoundSelectorRow';
+import { SoundSettingsModal } from './components/SoundSettingsModal';
 import { TaskEditorModal } from './components/TaskEditorModal';
 import {
   checkAndroidNotificationPermissions,
@@ -13,8 +15,16 @@ import {
 import {
   findDueReminders,
   getReminderInstanceKey,
-  playGentleReminderChime,
 } from './reminders/reminderService';
+import { playSoundById, stopActiveSound } from './reminders/soundPlayer';
+import {
+  getSoundDisplayName,
+  loadCustomSounds,
+  loadSoundSettings,
+  resolveEffectiveSoundId,
+  saveCustomSounds,
+  saveSoundSettings,
+} from './storage/soundStorage';
 import {
   addTask,
   deleteTask,
@@ -26,6 +36,7 @@ import {
   updateTask,
   validateTimeRange,
 } from './storage/taskStorage';
+import { CustomSoundMeta, DEFAULT_SOUND_ID, SoundSettings } from './types/sound';
 import { MemoTask, TaskScheduleInput } from './types/task';
 import { getDateHeaderInfo, getTodayKey, shiftDateKey } from './utils/date';
 import './styles/notebook.css';
@@ -33,6 +44,12 @@ import './styles/notebook.css';
 export function App() {
   const [selectedDate, setSelectedDate] = useState<string>(() => getTodayKey());
   const [tasks, setTasks] = useState<MemoTask[]>(() => loadTasks());
+  const [soundSettings, setSoundSettings] = useState<SoundSettings>(() =>
+    loadSoundSettings()
+  );
+  const [customSounds, setCustomSounds] = useState<CustomSoundMeta[]>(() =>
+    loadCustomSounds()
+  );
 
   // 底部新建栏状态
   const [draftTitle, setDraftTitle] = useState('');
@@ -40,11 +57,13 @@ export function App() {
   const [draftStartTime, setDraftStartTime] = useState('');
   const [draftEndTime, setDraftEndTime] = useState('');
   const [draftRemindAtStart, setDraftRemindAtStart] = useState(false);
+  const [draftSoundId, setDraftSoundId] = useState<string | undefined>(undefined);
   const [composerError, setComposerError] = useState<string | null>(null);
 
   // 弹窗与提醒状态
   const [editingTask, setEditingTask] = useState<MemoTask | null>(null);
   const [isCalendarOpen, setIsCalendarOpen] = useState(false);
+  const [isSoundModalOpen, setIsSoundModalOpen] = useState(false);
   const [activeReminder, setActiveReminder] = useState<MemoTask | null>(null);
   const [nativePerm, setNativePerm] = useState<NativePermissionOverview>({
     isNative: false,
@@ -57,6 +76,14 @@ export function App() {
     saveTasks(tasks);
     void syncAndroidReminders(tasks).catch(() => undefined);
   }, [tasks]);
+
+  useEffect(() => {
+    saveSoundSettings(soundSettings);
+  }, [soundSettings]);
+
+  useEffect(() => {
+    saveCustomSounds(customSounds);
+  }, [customSounds]);
 
   // 安卓端初始化系统通知渠道、权限检查与通知快捷完成监听
   useEffect(() => {
@@ -94,7 +121,7 @@ export function App() {
     };
   }, []);
 
-  // 每秒检查一次是否到达提醒时间（网页预览用；后续接入安卓原生后台通知）
+  // 每秒检查一次是否到达提醒时间，并按「局部 > 全局」优先级播放对应声音
   useEffect(() => {
     const checkReminders = () => {
       const dueTasks = findDueReminders(tasks, new Date(), notifiedKeysRef.current);
@@ -106,13 +133,19 @@ export function App() {
 
       const firstDue = dueTasks[0];
       setActiveReminder(firstDue);
-      playGentleReminderChime();
+
+      const effectiveSoundId = resolveEffectiveSoundId(
+        firstDue.soundId,
+        soundSettings.defaultSoundId,
+        customSounds
+      );
+      void playSoundById(effectiveSoundId);
     };
 
     checkReminders();
     const timerId = window.setInterval(checkReminders, 1000);
     return () => window.clearInterval(timerId);
-  }, [tasks]);
+  }, [tasks, soundSettings.defaultSoundId, customSounds]);
 
   const dateInfo = useMemo(() => getDateHeaderInfo(selectedDate), [selectedDate]);
   const dayTasks = useMemo(
@@ -138,8 +171,8 @@ export function App() {
     if (!nextStart) {
       setDraftEndTime('');
       setDraftRemindAtStart(false);
+      setDraftSoundId(undefined);
     } else if (!hadStart) {
-      // 选了开始时间后默认开启提醒，用户也可一键切到「不提醒」
       setDraftRemindAtStart(true);
     }
   };
@@ -148,6 +181,7 @@ export function App() {
     setDraftStartTime('');
     setDraftEndTime('');
     setDraftRemindAtStart(false);
+    setDraftSoundId(undefined);
     setComposerError(null);
   };
 
@@ -167,6 +201,7 @@ export function App() {
         startTime: draftStartTime || undefined,
         endTime: draftEndTime || undefined,
         remindAtStart: Boolean(draftStartTime && draftRemindAtStart),
+        soundId: draftStartTime && draftRemindAtStart ? draftSoundId : undefined,
       })
     );
     setDraftTitle('');
@@ -189,12 +224,37 @@ export function App() {
   };
 
   const handleCompleteFromBanner = (taskId: string) => {
+    stopActiveSound();
     setTasks((prev) =>
       prev.map((task) =>
         task.id === taskId ? { ...task, completed: true } : task
       )
     );
     setActiveReminder(null);
+  };
+
+  const handleDismissBanner = () => {
+    stopActiveSound();
+    setActiveReminder(null);
+  };
+
+  const handleAddCustomSound = (meta: CustomSoundMeta) => {
+    setCustomSounds((prev) => [meta, ...prev]);
+  };
+
+  const handleDeleteCustomSound = (soundId: string) => {
+    setCustomSounds((prev) => prev.filter((item) => item.id !== soundId));
+    setSoundSettings((prev) =>
+      prev.defaultSoundId === soundId
+        ? { defaultSoundId: DEFAULT_SOUND_ID }
+        : prev
+    );
+    setTasks((prev) =>
+      prev.map((task) =>
+        task.soundId === soundId ? { ...task, soundId: undefined } : task
+      )
+    );
+    setDraftSoundId((prev) => (prev === soundId ? undefined : prev));
   };
 
   const handleEnableAndroidNotifications = async () => {
@@ -212,6 +272,8 @@ export function App() {
   const needsAndroidPermission =
     nativePerm.isNative && (!nativePerm.displayGranted || !nativePerm.exactAlarmGranted);
 
+  const isDraftReminderOn = Boolean(draftStartTime && draftRemindAtStart);
+
   return (
     <div className="app-stage">
       <main className="notebook-shell" aria-label="每日备忘录笔记本">
@@ -220,7 +282,7 @@ export function App() {
           <ReminderBanner
             task={activeReminder}
             onComplete={handleCompleteFromBanner}
-            onDismiss={() => setActiveReminder(null)}
+            onDismiss={handleDismissBanner}
           />
         )}
 
@@ -282,17 +344,40 @@ export function App() {
               )}
             </div>
 
-            {!dateInfo.isToday ? (
+            <div className="header-right-actions">
+              {!dateInfo.isToday && (
+                <button
+                  type="button"
+                  className="back-today-btn"
+                  onClick={() => handleDateChange(getTodayKey())}
+                >
+                  回到今天
+                </button>
+              )}
               <button
                 type="button"
-                className="back-today-btn"
-                onClick={() => handleDateChange(getTodayKey())}
+                className="sound-header-btn"
+                onClick={() => setIsSoundModalOpen(true)}
+                title="设置全局提醒铃声、录音或选择歌曲"
+                aria-label="提醒声音设置"
               >
-                回到今天
+                <svg
+                  width="14"
+                  height="14"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <path d="M9 18V5l12-2v13" />
+                  <circle cx="6" cy="18" r="3" />
+                  <circle cx="18" cy="16" r="3" />
+                </svg>
+                <span>声音</span>
               </button>
-            ) : (
-              <span className="year-caption">{dateInfo.yearText}</span>
-            )}
+            </div>
           </div>
 
           {needsAndroidPermission && (
@@ -321,13 +406,17 @@ export function App() {
                 {dateInfo.isToday ? '今天还没有写下计划' : `${dateInfo.monthDayText} 还没有计划`}
               </p>
               <p className="empty-paper-desc">
-                在下方写下你要做的事，还可以选填时间范围和开启到点提醒。
+                在下方写下你要做的事，还可以选填时间范围、开启提醒或录一段专属提醒语音。
               </p>
             </div>
           ) : (
             <ul className="task-list">
               {dayTasks.map((task) => {
                 const timeRangeText = formatTimeRange(task.startTime, task.endTime);
+                const localSoundName =
+                  task.remindAtStart && task.soundId
+                    ? getSoundDisplayName(task.soundId, customSounds)
+                    : null;
 
                 return (
                   <li
@@ -364,7 +453,7 @@ export function App() {
                         type="button"
                         className="task-title-btn"
                         onClick={() => setEditingTask(task)}
-                        title="点击修改计划、时间或提醒"
+                        title="点击修改计划、时间或提醒声音"
                       >
                         <span className="task-title-text">{task.title}</span>
                         {timeRangeText && (
@@ -374,6 +463,11 @@ export function App() {
                               <span className="task-remind-chip is-on">开始时提醒</span>
                             ) : (
                               <span className="task-remind-chip is-off">不提醒</span>
+                            )}
+                            {localSoundName && (
+                              <span className="task-sound-chip">
+                                ♪ {localSoundName}
+                              </span>
                             )}
                           </span>
                         )}
@@ -409,7 +503,7 @@ export function App() {
           <div className="paper-filler" aria-hidden="true" />
         </section>
 
-        {/* 底部快速记事栏（含可选时间与提醒展开面板） */}
+        {/* 底部快速记事栏（含可选时间、提醒开关与局部声音设置） */}
         <footer className="composer-bar">
           {isTimePanelOpen && (
             <div className="composer-time-panel" aria-label="设置时间范围与提醒">
@@ -459,23 +553,34 @@ export function App() {
                 <div className="reminder-segmented is-compact" role="radiogroup" aria-label="新建任务提醒方式">
                   <button
                     type="button"
-                    className={`seg-btn ${draftStartTime && draftRemindAtStart ? 'is-active' : ''}`}
+                    className={`seg-btn ${isDraftReminderOn ? 'is-active' : ''}`}
                     disabled={!draftStartTime}
                     onClick={() => setDraftRemindAtStart(true)}
-                    aria-pressed={Boolean(draftStartTime && draftRemindAtStart)}
+                    aria-pressed={isDraftReminderOn}
                   >
                     开始时提醒
                   </button>
                   <button
                     type="button"
-                    className={`seg-btn ${!draftStartTime || !draftRemindAtStart ? 'is-active' : ''}`}
+                    className={`seg-btn ${!isDraftReminderOn ? 'is-active' : ''}`}
                     onClick={() => setDraftRemindAtStart(false)}
-                    aria-pressed={!draftStartTime || !draftRemindAtStart}
+                    aria-pressed={!isDraftReminderOn}
                   >
                     不提醒
                   </button>
                 </div>
               </div>
+
+              {isDraftReminderOn && (
+                <SoundSelectorRow
+                  value={draftSoundId}
+                  defaultSoundId={soundSettings.defaultSoundId}
+                  customSounds={customSounds}
+                  labelId="composer-sound-label"
+                  onChange={setDraftSoundId}
+                  onOpenSoundManager={() => setIsSoundModalOpen(true)}
+                />
+              )}
 
               {composerError && <p className="form-error-hint">{composerError}</p>}
             </div>
@@ -503,7 +608,12 @@ export function App() {
               </svg>
               {draftTimeSummary ? (
                 <span>
-                  {draftTimeSummary} · {draftRemindAtStart ? '开始时提醒' : '不提醒'}
+                  {draftTimeSummary} ·{' '}
+                  {draftRemindAtStart
+                    ? draftSoundId
+                      ? `专属：${getSoundDisplayName(draftSoundId, customSounds)}`
+                      : '开始时提醒'
+                    : '不提醒'}
                 </span>
               ) : (
                 <span>{isTimePanelOpen ? '收起时间设置' : '设时间 / 提醒（可选）'}</span>
@@ -546,8 +656,24 @@ export function App() {
         {editingTask && (
           <TaskEditorModal
             task={editingTask}
+            defaultSoundId={soundSettings.defaultSoundId}
+            customSounds={customSounds}
             onSave={handleSaveTaskEdit}
+            onOpenSoundManager={() => setIsSoundModalOpen(true)}
             onClose={() => setEditingTask(null)}
+          />
+        )}
+
+        {isSoundModalOpen && (
+          <SoundSettingsModal
+            defaultSoundId={soundSettings.defaultSoundId}
+            customSounds={customSounds}
+            onChangeDefaultSound={(nextId) =>
+              setSoundSettings({ defaultSoundId: nextId })
+            }
+            onAddCustomSound={handleAddCustomSound}
+            onDeleteCustomSound={handleDeleteCustomSound}
+            onClose={() => setIsSoundModalOpen(false)}
           />
         )}
       </main>
