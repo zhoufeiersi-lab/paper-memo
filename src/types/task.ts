@@ -6,6 +6,18 @@ export interface MemoTask {
   title: string;
   /** 是否已完成（打勾划掉） */
   completed: boolean;
+  /** 可选开始时间 HH:mm（例如 "14:00"） */
+  startTime?: string;
+  /** 可选结束时间 HH:mm（例如 "15:00"） */
+  endTime?: string;
+  /** 是否在开始时间弹出提醒（true = 开始时提醒，false = 不提醒） */
+  remindAtStart?: boolean;
   /** 创建时间戳（毫秒） */
   createdAt: number;
+}
+
+export interface TaskScheduleInput {
+  startTime?: string;
+  endTime?: string;
+  remindAtStart?: boolean;
 }

@@ -1,14 +1,52 @@
-import { MemoTask } from '../types/task';
+import { MemoTask, TaskScheduleInput } from '../types/task';
 
 export const STORAGE_KEY = 'paper_memo_tasks_v1';
 
 export type StorageLike = Pick<Storage, 'getItem' | 'setItem'>;
+
+const TIME_PATTERN = /^([01]\d|2[0-3]):([0-5]\d)$/;
 
 function getDefaultStorage(): StorageLike | null {
   if (typeof window === 'undefined' || !window.localStorage) {
     return null;
   }
   return window.localStorage;
+}
+
+export function normalizeTimeValue(value?: string): string | undefined {
+  if (!value) return undefined;
+  const trimmed = value.trim();
+  return TIME_PATTERN.test(trimmed) ? trimmed : undefined;
+}
+
+export function validateTimeRange(startTime?: string, endTime?: string): string | null {
+  const start = normalizeTimeValue(startTime);
+  const end = normalizeTimeValue(endTime);
+  if (end && !start) {
+    return '请先选择开始时间';
+  }
+  if (start && end && end <= start) {
+    return '结束时间需要晚于开始时间';
+  }
+  return null;
+}
+
+export function formatTimeRange(startTime?: string, endTime?: string): string | null {
+  const start = normalizeTimeValue(startTime);
+  const end = normalizeTimeValue(endTime);
+  if (!start) return null;
+  return end ? `${start} - ${end}` : start;
+}
+
+function normalizeSchedule(schedule?: TaskScheduleInput): TaskScheduleInput {
+  const startTime = normalizeTimeValue(schedule?.startTime);
+  const endTime = startTime ? normalizeTimeValue(schedule?.endTime) : undefined;
+  const remindAtStart = Boolean(startTime && schedule?.remindAtStart);
+  return {
+    ...(startTime ? { startTime } : {}),
+    ...(endTime ? { endTime } : {}),
+    ...(startTime ? { remindAtStart } : {}),
+  };
 }
 
 function isValidTask(item: unknown): item is MemoTask {
@@ -23,6 +61,23 @@ function isValidTask(item: unknown): item is MemoTask {
   );
 }
 
+function sanitizeTask(item: MemoTask): MemoTask {
+  const schedule = normalizeSchedule({
+    startTime: typeof item.startTime === 'string' ? item.startTime : undefined,
+    endTime: typeof item.endTime === 'string' ? item.endTime : undefined,
+    remindAtStart: typeof item.remindAtStart === 'boolean' ? item.remindAtStart : false,
+  });
+
+  return {
+    id: item.id,
+    date: item.date,
+    title: item.title,
+    completed: item.completed,
+    createdAt: item.createdAt,
+    ...schedule,
+  };
+}
+
 export function loadTasks(storage: StorageLike | null = getDefaultStorage()): MemoTask[] {
   if (!storage) return [];
   try {
@@ -30,7 +85,7 @@ export function loadTasks(storage: StorageLike | null = getDefaultStorage()): Me
     if (!raw) return [];
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter(isValidTask);
+    return parsed.filter(isValidTask).map(sanitizeTask);
   } catch {
     return [];
   }
@@ -41,7 +96,11 @@ export function saveTasks(tasks: MemoTask[], storage: StorageLike | null = getDe
   storage.setItem(STORAGE_KEY, JSON.stringify(tasks));
 }
 
-export function createTask(date: string, rawTitle: string): MemoTask {
+export function createTask(
+  date: string,
+  rawTitle: string,
+  schedule?: TaskScheduleInput
+): MemoTask {
   const title = rawTitle.trim();
   const id =
     typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
@@ -54,6 +113,7 @@ export function createTask(date: string, rawTitle: string): MemoTask {
     title,
     completed: false,
     createdAt: Date.now(),
+    ...normalizeSchedule(schedule),
   };
 }
 
@@ -61,10 +121,15 @@ export function getTasksForDate(tasks: MemoTask[], dateKey: string): MemoTask[] 
   return tasks.filter((task) => task.date === dateKey);
 }
 
-export function addTask(tasks: MemoTask[], dateKey: string, rawTitle: string): MemoTask[] {
+export function addTask(
+  tasks: MemoTask[],
+  dateKey: string,
+  rawTitle: string,
+  schedule?: TaskScheduleInput
+): MemoTask[] {
   const title = rawTitle.trim();
   if (!title) return tasks;
-  return [...tasks, createTask(dateKey, title)];
+  return [...tasks, createTask(dateKey, title, schedule)];
 }
 
 export function toggleTask(tasks: MemoTask[], taskId: string): MemoTask[] {
@@ -73,10 +138,26 @@ export function toggleTask(tasks: MemoTask[], taskId: string): MemoTask[] {
   );
 }
 
-export function updateTaskTitle(tasks: MemoTask[], taskId: string, rawTitle: string): MemoTask[] {
+export function updateTask(
+  tasks: MemoTask[],
+  taskId: string,
+  rawTitle: string,
+  schedule?: TaskScheduleInput
+): MemoTask[] {
   const title = rawTitle.trim();
   if (!title) return tasks;
-  return tasks.map((task) => (task.id === taskId ? { ...task, title } : task));
+  const cleanSchedule = normalizeSchedule(schedule);
+  return tasks.map((task) => {
+    if (task.id !== taskId) return task;
+    return {
+      id: task.id,
+      date: task.date,
+      title,
+      completed: task.completed,
+      createdAt: task.createdAt,
+      ...cleanSchedule,
+    };
+  });
 }
 
 export function deleteTask(tasks: MemoTask[], taskId: string): MemoTask[] {

@@ -1,28 +1,67 @@
-import { FormEvent, useEffect, useMemo, useState } from 'react';
+import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { DatePickerModal } from './components/DatePickerModal';
+import { ReminderBanner } from './components/ReminderBanner';
+import { TaskEditorModal } from './components/TaskEditorModal';
+import {
+  findDueReminders,
+  getReminderInstanceKey,
+  playGentleReminderChime,
+} from './reminders/reminderService';
 import {
   addTask,
   deleteTask,
+  formatTimeRange,
   getTasksForDate,
   loadTasks,
   saveTasks,
   toggleTask,
-  updateTaskTitle,
+  updateTask,
+  validateTimeRange,
 } from './storage/taskStorage';
-import { MemoTask } from './types/task';
+import { MemoTask, TaskScheduleInput } from './types/task';
 import { getDateHeaderInfo, getTodayKey, shiftDateKey } from './utils/date';
 import './styles/notebook.css';
 
 export function App() {
   const [selectedDate, setSelectedDate] = useState<string>(() => getTodayKey());
   const [tasks, setTasks] = useState<MemoTask[]>(() => loadTasks());
+
+  // 底部新建栏状态
   const [draftTitle, setDraftTitle] = useState('');
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [editingTitle, setEditingTitle] = useState('');
+  const [isTimePanelOpen, setIsTimePanelOpen] = useState(false);
+  const [draftStartTime, setDraftStartTime] = useState('');
+  const [draftEndTime, setDraftEndTime] = useState('');
+  const [draftRemindAtStart, setDraftRemindAtStart] = useState(false);
+  const [composerError, setComposerError] = useState<string | null>(null);
+
+  // 弹窗与提醒状态
+  const [editingTask, setEditingTask] = useState<MemoTask | null>(null);
   const [isCalendarOpen, setIsCalendarOpen] = useState(false);
+  const [activeReminder, setActiveReminder] = useState<MemoTask | null>(null);
+  const notifiedKeysRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     saveTasks(tasks);
+  }, [tasks]);
+
+  // 每秒检查一次是否到达提醒时间（网页预览用；后续接入安卓原生后台通知）
+  useEffect(() => {
+    const checkReminders = () => {
+      const dueTasks = findDueReminders(tasks, new Date(), notifiedKeysRef.current);
+      if (dueTasks.length === 0) return;
+
+      for (const item of dueTasks) {
+        notifiedKeysRef.current.add(getReminderInstanceKey(item));
+      }
+
+      const firstDue = dueTasks[0];
+      setActiveReminder(firstDue);
+      playGentleReminderChime();
+    };
+
+    checkReminders();
+    const timerId = window.setInterval(checkReminders, 1000);
+    return () => window.clearInterval(timerId);
   }, [tasks]);
 
   const dateInfo = useMemo(() => getDateHeaderInfo(selectedDate), [selectedDate]);
@@ -37,36 +76,89 @@ export function App() {
     [dayTasks]
   );
 
+  const draftTimeSummary = useMemo(
+    () => formatTimeRange(draftStartTime, draftEndTime),
+    [draftStartTime, draftEndTime]
+  );
+
+  const handleDraftStartChange = (nextStart: string) => {
+    const hadStart = Boolean(draftStartTime);
+    setDraftStartTime(nextStart);
+    setComposerError(null);
+    if (!nextStart) {
+      setDraftEndTime('');
+      setDraftRemindAtStart(false);
+    } else if (!hadStart) {
+      // 选了开始时间后默认开启提醒，用户也可一键切到「不提醒」
+      setDraftRemindAtStart(true);
+    }
+  };
+
+  const resetDraftSchedule = () => {
+    setDraftStartTime('');
+    setDraftEndTime('');
+    setDraftRemindAtStart(false);
+    setComposerError(null);
+  };
+
   const handleAddTask = (e: FormEvent) => {
     e.preventDefault();
     if (!draftTitle.trim()) return;
-    setTasks((prev) => addTask(prev, selectedDate, draftTitle));
-    setDraftTitle('');
-  };
 
-  const handleStartEdit = (task: MemoTask) => {
-    setEditingId(task.id);
-    setEditingTitle(task.title);
-  };
-
-  const handleSaveEdit = (e: FormEvent, taskId: string) => {
-    e.preventDefault();
-    if (editingTitle.trim()) {
-      setTasks((prev) => updateTaskTitle(prev, taskId, editingTitle));
+    const timeErr = validateTimeRange(draftStartTime, draftEndTime);
+    if (timeErr) {
+      setComposerError(timeErr);
+      setIsTimePanelOpen(true);
+      return;
     }
-    setEditingId(null);
-    setEditingTitle('');
+
+    setTasks((prev) =>
+      addTask(prev, selectedDate, draftTitle, {
+        startTime: draftStartTime || undefined,
+        endTime: draftEndTime || undefined,
+        remindAtStart: Boolean(draftStartTime && draftRemindAtStart),
+      })
+    );
+    setDraftTitle('');
+    resetDraftSchedule();
+    setIsTimePanelOpen(false);
+  };
+
+  const handleSaveTaskEdit = (
+    taskId: string,
+    title: string,
+    schedule: TaskScheduleInput
+  ) => {
+    setTasks((prev) => updateTask(prev, taskId, title, schedule));
   };
 
   const handleDateChange = (nextDate: string) => {
     if (!nextDate) return;
     setSelectedDate(nextDate);
-    setEditingId(null);
+    setEditingTask(null);
+  };
+
+  const handleCompleteFromBanner = (taskId: string) => {
+    setTasks((prev) =>
+      prev.map((task) =>
+        task.id === taskId ? { ...task, completed: true } : task
+      )
+    );
+    setActiveReminder(null);
   };
 
   return (
     <div className="app-stage">
       <main className="notebook-shell" aria-label="每日备忘录笔记本">
+        {/* 仿微信顶部到点提醒横幅 */}
+        {activeReminder && (
+          <ReminderBanner
+            task={activeReminder}
+            onComplete={handleCompleteFromBanner}
+            onDismiss={() => setActiveReminder(null)}
+          />
+        )}
+
         {/* 顶部日期页眉 */}
         <header className="notebook-header">
           <div className="date-nav-row">
@@ -147,13 +239,14 @@ export function App() {
                 {dateInfo.isToday ? '今天还没有写下计划' : `${dateInfo.monthDayText} 还没有计划`}
               </p>
               <p className="empty-paper-desc">
-                在下方写下你要做的事，完成后点左边的方框就能打勾划掉。
+                在下方写下你要做的事，还可以选填时间范围和开启到点提醒。
               </p>
             </div>
           ) : (
             <ul className="task-list">
               {dayTasks.map((task) => {
-                const isEditing = editingId === task.id;
+                const timeRangeText = formatTimeRange(task.startTime, task.endTime);
+
                 return (
                   <li
                     key={task.id}
@@ -185,63 +278,47 @@ export function App() {
                     </button>
 
                     <div className="task-content-wrap">
-                      {isEditing ? (
-                        <form
-                          className="inline-edit-form"
-                          onSubmit={(e) => handleSaveEdit(e, task.id)}
-                        >
-                          <input
-                            type="text"
-                            className="inline-edit-input"
-                            value={editingTitle}
-                            onChange={(e) => setEditingTitle(e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Escape') {
-                                setEditingId(null);
-                                setEditingTitle('');
-                              }
-                            }}
-                            autoFocus
-                          />
-                          <button type="submit" className="inline-save-btn">
-                            保存
-                          </button>
-                        </form>
-                      ) : (
-                        <button
-                          type="button"
-                          className="task-title-btn"
-                          onClick={() => handleStartEdit(task)}
-                          title="点击修改这条计划"
-                        >
-                          {task.title}
-                        </button>
-                      )}
-                    </div>
-
-                    {!isEditing && (
                       <button
                         type="button"
-                        className="delete-btn"
-                        onClick={() => setTasks((prev) => deleteTask(prev, task.id))}
-                        aria-label={`删除：${task.title}`}
-                        title="删除"
+                        className="task-title-btn"
+                        onClick={() => setEditingTask(task)}
+                        title="点击修改计划、时间或提醒"
                       >
-                        <svg
-                          width="18"
-                          height="18"
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="2"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                        >
-                          <line x1="18" y1="6" x2="6" y2="18" />
-                          <line x1="6" y1="6" x2="18" y2="18" />
-                        </svg>
+                        <span className="task-title-text">{task.title}</span>
+                        {timeRangeText && (
+                          <span className="task-meta-line">
+                            <span className="task-time-chip">{timeRangeText}</span>
+                            {task.remindAtStart ? (
+                              <span className="task-remind-chip is-on">开始时提醒</span>
+                            ) : (
+                              <span className="task-remind-chip is-off">不提醒</span>
+                            )}
+                          </span>
+                        )}
                       </button>
-                    )}
+                    </div>
+
+                    <button
+                      type="button"
+                      className="delete-btn"
+                      onClick={() => setTasks((prev) => deleteTask(prev, task.id))}
+                      aria-label={`删除：${task.title}`}
+                      title="删除"
+                    >
+                      <svg
+                        width="18"
+                        height="18"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      >
+                        <line x1="18" y1="6" x2="6" y2="18" />
+                        <line x1="6" y1="6" x2="18" y2="18" />
+                      </svg>
+                    </button>
                   </li>
                 );
               })}
@@ -250,8 +327,108 @@ export function App() {
           <div className="paper-filler" aria-hidden="true" />
         </section>
 
-        {/* 底部快速记事栏 */}
+        {/* 底部快速记事栏（含可选时间与提醒展开面板） */}
         <footer className="composer-bar">
+          {isTimePanelOpen && (
+            <div className="composer-time-panel" aria-label="设置时间范围与提醒">
+              <div className="time-panel-top">
+                <span className="time-panel-heading">时间范围（选填）</span>
+                {(draftStartTime || draftEndTime) && (
+                  <button
+                    type="button"
+                    className="clear-time-btn"
+                    onClick={resetDraftSchedule}
+                  >
+                    清除时间
+                  </button>
+                )}
+              </div>
+
+              <div className="time-range-inputs">
+                <label className="time-input-box">
+                  <span className="time-input-caption">开始</span>
+                  <input
+                    type="time"
+                    className="native-time-input"
+                    value={draftStartTime}
+                    onChange={(e) => handleDraftStartChange(e.target.value)}
+                    aria-label="新建任务开始时间"
+                  />
+                </label>
+                <span className="time-range-sep">至</span>
+                <label className="time-input-box">
+                  <span className="time-input-caption">结束（选填）</span>
+                  <input
+                    type="time"
+                    className="native-time-input"
+                    value={draftEndTime}
+                    disabled={!draftStartTime}
+                    onChange={(e) => {
+                      setDraftEndTime(e.target.value);
+                      setComposerError(null);
+                    }}
+                    aria-label="新建任务结束时间"
+                  />
+                </label>
+              </div>
+
+              <div className="time-panel-remind-row">
+                <span className="time-panel-heading">提醒方式</span>
+                <div className="reminder-segmented is-compact" role="radiogroup" aria-label="新建任务提醒方式">
+                  <button
+                    type="button"
+                    className={`seg-btn ${draftStartTime && draftRemindAtStart ? 'is-active' : ''}`}
+                    disabled={!draftStartTime}
+                    onClick={() => setDraftRemindAtStart(true)}
+                    aria-pressed={Boolean(draftStartTime && draftRemindAtStart)}
+                  >
+                    开始时提醒
+                  </button>
+                  <button
+                    type="button"
+                    className={`seg-btn ${!draftStartTime || !draftRemindAtStart ? 'is-active' : ''}`}
+                    onClick={() => setDraftRemindAtStart(false)}
+                    aria-pressed={!draftStartTime || !draftRemindAtStart}
+                  >
+                    不提醒
+                  </button>
+                </div>
+              </div>
+
+              {composerError && <p className="form-error-hint">{composerError}</p>}
+            </div>
+          )}
+
+          <div className="composer-toolbar">
+            <button
+              type="button"
+              className={`time-toggle-pill ${isTimePanelOpen || draftTimeSummary ? 'is-highlighted' : ''}`}
+              onClick={() => setIsTimePanelOpen((open) => !open)}
+              aria-expanded={isTimePanelOpen}
+            >
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <circle cx="12" cy="12" r="9" />
+                <polyline points="12 7 12 12 15 14" />
+              </svg>
+              {draftTimeSummary ? (
+                <span>
+                  {draftTimeSummary} · {draftRemindAtStart ? '开始时提醒' : '不提醒'}
+                </span>
+              ) : (
+                <span>{isTimePanelOpen ? '收起时间设置' : '设时间 / 提醒（可选）'}</span>
+              )}
+            </button>
+          </div>
+
           <form className="composer-form" onSubmit={handleAddTask}>
             <input
               type="text"
@@ -281,6 +458,14 @@ export function App() {
             taskDates={taskDates}
             onSelectDate={handleDateChange}
             onClose={() => setIsCalendarOpen(false)}
+          />
+        )}
+
+        {editingTask && (
+          <TaskEditorModal
+            task={editingTask}
+            onSave={handleSaveTaskEdit}
+            onClose={() => setEditingTask(null)}
           />
         )}
       </main>
