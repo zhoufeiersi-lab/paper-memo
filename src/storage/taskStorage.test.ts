@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { buildUpcomingAndroidNotifications } from '../reminders/nativeNotifications';
 import { findDueReminders } from '../reminders/reminderService';
 import {
   addTask,
@@ -91,5 +92,29 @@ describe('本地备忘录核心读写与提醒体验', () => {
     // 把任务打勾划掉后，不再触发提醒
     const completedTasks = toggleTask(tasks, due[0].id);
     expect(findDueReminders(completedTasks, at1400, new Set())).toHaveLength(0);
+  });
+
+  it('为安卓后台通知排期时，只排入“未来时间 + 开启提醒 + 未完成”的任务', () => {
+    let tasks = addTask([], '2026-12-28', '下午两点开会', {
+      startTime: '14:00',
+      endTime: '15:00',
+      remindAtStart: true,
+    });
+    tasks = addTask(tasks, '2026-12-28', '下午三点看书（不提醒）', {
+      startTime: '15:00',
+      endTime: '16:00',
+      remindAtStart: false,
+    });
+    tasks = addTask(tasks, '2026-12-28', '早上九点已过去', {
+      startTime: '09:00',
+      remindAtStart: true,
+    });
+
+    const noonMs = new Date(2026, 11, 28, 12, 0, 0).getTime();
+    const scheduled = buildUpcomingAndroidNotifications(tasks, noonMs);
+
+    expect(scheduled).toHaveLength(1);
+    expect(scheduled[0].body).toContain('下午两点开会');
+    expect(scheduled[0].body).toContain('14:00 - 15:00');
   });
 });

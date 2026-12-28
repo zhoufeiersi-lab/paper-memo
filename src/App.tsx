@@ -3,6 +3,14 @@ import { DatePickerModal } from './components/DatePickerModal';
 import { ReminderBanner } from './components/ReminderBanner';
 import { TaskEditorModal } from './components/TaskEditorModal';
 import {
+  checkAndroidNotificationPermissions,
+  initAndroidNotificationChannel,
+  listenAndroidNotificationActions,
+  NativePermissionOverview,
+  requestAndroidNotificationPermissions,
+  syncAndroidReminders,
+} from './reminders/nativeNotifications';
+import {
   findDueReminders,
   getReminderInstanceKey,
   playGentleReminderChime,
@@ -38,11 +46,53 @@ export function App() {
   const [editingTask, setEditingTask] = useState<MemoTask | null>(null);
   const [isCalendarOpen, setIsCalendarOpen] = useState(false);
   const [activeReminder, setActiveReminder] = useState<MemoTask | null>(null);
+  const [nativePerm, setNativePerm] = useState<NativePermissionOverview>({
+    isNative: false,
+    displayGranted: true,
+    exactAlarmGranted: true,
+  });
   const notifiedKeysRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     saveTasks(tasks);
+    void syncAndroidReminders(tasks).catch(() => undefined);
   }, [tasks]);
+
+  // 安卓端初始化系统通知渠道、权限检查与通知快捷完成监听
+  useEffect(() => {
+    let active = true;
+    let actionListenerCleanup: (() => void) | null = null;
+
+    const setupNative = async () => {
+      try {
+        await initAndroidNotificationChannel();
+        const status = await checkAndroidNotificationPermissions();
+        if (active) {
+          setNativePerm(status);
+        }
+        const handle = await listenAndroidNotificationActions((taskId) => {
+          setTasks((prev) =>
+            prev.map((task) =>
+              task.id === taskId ? { ...task, completed: true } : task
+            )
+          );
+        });
+        if (handle) {
+          actionListenerCleanup = () => {
+            void handle.remove();
+          };
+        }
+      } catch {
+        // 网页预览或无权限时静默降级
+      }
+    };
+
+    void setupNative();
+    return () => {
+      active = false;
+      actionListenerCleanup?.();
+    };
+  }, []);
 
   // 每秒检查一次是否到达提醒时间（网页预览用；后续接入安卓原生后台通知）
   useEffect(() => {
@@ -147,6 +197,21 @@ export function App() {
     setActiveReminder(null);
   };
 
+  const handleEnableAndroidNotifications = async () => {
+    try {
+      const nextStatus = await requestAndroidNotificationPermissions();
+      setNativePerm(nextStatus);
+      if (nextStatus.displayGranted) {
+        await syncAndroidReminders(tasks);
+      }
+    } catch {
+      // 忽略系统设置取消
+    }
+  };
+
+  const needsAndroidPermission =
+    nativePerm.isNative && (!nativePerm.displayGranted || !nativePerm.exactAlarmGranted);
+
   return (
     <div className="app-stage">
       <main className="notebook-shell" aria-label="每日备忘录笔记本">
@@ -229,6 +294,23 @@ export function App() {
               <span className="year-caption">{dateInfo.yearText}</span>
             )}
           </div>
+
+          {needsAndroidPermission && (
+            <div className="android-perm-bar">
+              <span className="android-perm-text">
+                {!nativePerm.displayGranted
+                  ? '开启通知权限，锁屏/退后台也能像微信一样弹窗提醒'
+                  : '开启“闹钟和提醒”权限，确保按点准时弹窗'}
+              </span>
+              <button
+                type="button"
+                className="android-perm-btn"
+                onClick={handleEnableAndroidNotifications}
+              >
+                去开启
+              </button>
+            </div>
+          )}
         </header>
 
         {/* 纸质横线清单主体 */}
