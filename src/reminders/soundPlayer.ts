@@ -1,5 +1,8 @@
+import { type PluginListenerHandle } from '@capacitor/core';
 import { getAudioBlob } from '../storage/soundStorage';
-import { BuiltInSoundId, isBuiltInSoundId } from '../types/sound';
+import { BuiltInSoundId, CustomSoundMeta, isBuiltInSoundId } from '../types/sound';
+import { CustomSound } from './customSoundPlugin';
+import { isNativeAndroid } from './nativeNotifications';
 
 interface ToneStep {
   freq: number;
@@ -39,6 +42,7 @@ const BUILTIN_MELODIES: Record<Exclude<BuiltInSoundId, 'builtin:silent'>, ToneSt
 let activeAudioEl: HTMLAudioElement | null = null;
 let activeObjectUrl: string | null = null;
 let activeToneTimer: number | null = null;
+let activeNativeEndedHandle: PluginListenerHandle | null = null;
 
 export function stopActiveSound(): void {
   if (activeToneTimer !== null && typeof window !== 'undefined') {
@@ -55,6 +59,15 @@ export function stopActiveSound(): void {
   if (activeObjectUrl) {
     URL.revokeObjectURL(activeObjectUrl);
     activeObjectUrl = null;
+  }
+
+  if (activeNativeEndedHandle) {
+    void activeNativeEndedHandle.remove().catch(() => undefined);
+    activeNativeEndedHandle = null;
+  }
+
+  if (isNativeAndroid()) {
+    void CustomSound.stopAudio().catch(() => undefined);
   }
 }
 
@@ -119,17 +132,38 @@ export function playBuiltInSound(
 }
 
 /**
- * 播放任意提醒声音（内置合成音或用户保存在 IndexedDB 中的录音/歌曲）
+ * 播放任意提醒声音（内置合成音；安卓端优先通过原生 MediaPlayer 播放 MediaStore 录音/歌曲；网页端读 IndexedDB）
  */
 export async function playSoundById(
   soundId: string,
-  onEnded?: () => void
+  onEnded?: () => void,
+  customSounds: ReadonlyArray<CustomSoundMeta> = []
 ): Promise<boolean> {
   stopActiveSound();
 
   if (isBuiltInSoundId(soundId)) {
     playBuiltInSound(soundId, onEnded);
     return true;
+  }
+
+  const meta = customSounds.find((item) => item.id === soundId);
+  if (isNativeAndroid() && meta?.androidUri) {
+    try {
+      const handle = await CustomSound.addListener('audioEnded', () => {
+        if (activeNativeEndedHandle === handle) {
+          void handle.remove().catch(() => undefined);
+          activeNativeEndedHandle = null;
+        }
+        onEnded?.();
+      });
+      activeNativeEndedHandle = handle;
+      await CustomSound.playUri({ contentUri: meta.androidUri });
+      return true;
+    } catch {
+      stopActiveSound();
+      onEnded?.();
+      return false;
+    }
   }
 
   try {

@@ -118,11 +118,36 @@ describe('本地备忘录核心读写与提醒体验', () => {
     });
 
     const noonMs = new Date(2026, 11, 28, 12, 0, 0).getTime();
-    const scheduled = buildUpcomingAndroidNotifications(tasks, noonMs);
+    const customSounds = [
+      {
+        id: 'custom:recording-meeting',
+        name: '开会语音提醒',
+        source: 'recording' as const,
+        mimeType: 'audio/mp4',
+        androidChannelId: 'paper_memo_custom_recording_meeting',
+        androidUri: 'content://media/external/audio/media/99',
+        createdAt: 1000,
+      },
+    ];
+    // 给第一条任务设置局部录音，第二条走全局默认
+    tasks[0] = { ...tasks[0], soundId: 'custom:recording-meeting' };
+    tasks = addTask(tasks, '2026-12-28', '晚上复盘（走全局铃声）', {
+      startTime: '20:00',
+      remindAtStart: true,
+    });
 
-    expect(scheduled).toHaveLength(1);
+    const scheduled = buildUpcomingAndroidNotifications(
+      tasks,
+      noonMs,
+      'builtin:windbell',
+      customSounds
+    );
+
+    expect(scheduled).toHaveLength(2);
     expect(scheduled[0].body).toContain('下午两点开会');
-    expect(scheduled[0].body).toContain('14:00 - 15:00');
+    expect(scheduled[0].channelId).toBe('paper_memo_custom_recording_meeting');
+    expect(scheduled[1].body).toContain('晚上复盘');
+    expect(scheduled[1].channelId).toBe('paper_memo_sound_windbell');
   });
 
   it('提醒声音支持全局默认与局部覆盖（局部优先级最高），且刷新后配置保留', () => {

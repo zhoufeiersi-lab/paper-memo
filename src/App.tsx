@@ -74,7 +74,6 @@ export function App() {
 
   useEffect(() => {
     saveTasks(tasks);
-    void syncAndroidReminders(tasks).catch(() => undefined);
   }, [tasks]);
 
   useEffect(() => {
@@ -84,6 +83,14 @@ export function App() {
   useEffect(() => {
     saveCustomSounds(customSounds);
   }, [customSounds]);
+
+  useEffect(() => {
+    void syncAndroidReminders(
+      tasks,
+      soundSettings.defaultSoundId,
+      customSounds
+    ).catch(() => undefined);
+  }, [tasks, soundSettings.defaultSoundId, customSounds]);
 
   // 安卓端初始化系统通知渠道、权限检查与通知快捷完成监听
   useEffect(() => {
@@ -139,7 +146,7 @@ export function App() {
         soundSettings.defaultSoundId,
         customSounds
       );
-      void playSoundById(effectiveSoundId);
+      void playSoundById(effectiveSoundId, undefined, customSounds);
     };
 
     checkReminders();
@@ -262,7 +269,11 @@ export function App() {
       const nextStatus = await requestAndroidNotificationPermissions();
       setNativePerm(nextStatus);
       if (nextStatus.displayGranted) {
-        await syncAndroidReminders(tasks);
+        await syncAndroidReminders(
+          tasks,
+          soundSettings.defaultSoundId,
+          customSounds
+        );
       }
     } catch {
       // 忽略系统设置取消

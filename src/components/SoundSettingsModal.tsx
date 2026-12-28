@@ -1,4 +1,6 @@
 import { ChangeEvent, useEffect, useRef, useState } from 'react';
+import { CustomSound } from '../reminders/customSoundPlugin';
+import { isNativeAndroid } from '../reminders/nativeNotifications';
 import { playSoundById, stopActiveSound } from '../reminders/soundPlayer';
 import {
   createCustomSoundId,
@@ -6,6 +8,19 @@ import {
   saveAudioBlob,
 } from '../storage/soundStorage';
 import { BUILTIN_SOUNDS, CustomSoundMeta } from '../types/sound';
+
+function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      const commaIdx = result.indexOf(',');
+      resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
+    };
+    reader.onerror = () => reject(reader.error ?? new Error('读取文件失败'));
+    reader.readAsDataURL(blob);
+  });
+}
 
 interface SoundSettingsModalProps {
   defaultSoundId: string;
@@ -101,7 +116,9 @@ export function SoundSettingsModal({
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
       stopActiveSound();
-      if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+      if (isNativeAndroid()) {
+        void CustomSound.cancelRecording().catch(() => undefined);
+      } else if (recorderRef.current && recorderRef.current.state !== 'inactive') {
         cancelRecordingRef.current = true;
         recorderRef.current.stop();
       }
@@ -117,9 +134,13 @@ export function SoundSettingsModal({
       return;
     }
     setPlayingId(soundId);
-    const ok = await playSoundById(soundId, () => {
-      setPlayingId((current) => (current === soundId ? null : current));
-    });
+    const ok = await playSoundById(
+      soundId,
+      () => {
+        setPlayingId((current) => (current === soundId ? null : current));
+      },
+      customSounds
+    );
     if (!ok) {
       setPlayingId(null);
       setErrorMsg('无法播放这条音频，可能已被移除或浏览器不支持该格式');
@@ -131,6 +152,28 @@ export function SoundSettingsModal({
     setStatusMsg(null);
     stopActiveSound();
     setPlayingId(null);
+
+    if (isNativeAndroid()) {
+      try {
+        await CustomSound.startRecording();
+        startedAtRef.current = Date.now();
+        setRecordingSec(0);
+        setRecordingName(defaultRecordingName());
+        setIsRecording(true);
+        timerRef.current = window.setInterval(() => {
+          setRecordingSec(Math.floor((Date.now() - startedAtRef.current) / 1000));
+        }, 250);
+      } catch (err) {
+        cleanupRecorderResources();
+        setIsRecording(false);
+        setErrorMsg(
+          err instanceof Error && err.message
+            ? err.message
+            : '未获取到麦克风权限，请在手机设置里允许录音'
+        );
+      }
+      return;
+    }
 
     if (
       typeof navigator === 'undefined' ||
@@ -206,7 +249,35 @@ export function SoundSettingsModal({
     }
   };
 
-  const handleStopRecording = () => {
+  const handleStopRecording = async () => {
+    if (isNativeAndroid()) {
+      const customName = recordingNameRef.current.trim() || defaultRecordingName();
+      const soundId = createCustomSoundId('recording');
+      cleanupRecorderResources();
+      setIsRecording(false);
+      try {
+        const res = await CustomSound.stopRecording({ soundId, name: customName });
+        onAddCustomSound({
+          id: soundId,
+          name: customName,
+          source: 'recording',
+          mimeType: 'audio/mp4',
+          durationSec: res.durationSec,
+          androidUri: res.contentUri,
+          androidChannelId: res.channelId,
+          createdAt: Date.now(),
+        });
+        setStatusMsg(`已保存录音「${customName}」，锁屏或退后台也能播放这段语音提醒`);
+      } catch (err) {
+        setErrorMsg(
+          err instanceof Error && err.message
+            ? err.message
+            : '保存录音失败，请重试（建议至少录满 1 秒）'
+        );
+      }
+      return;
+    }
+
     if (recorderRef.current && recorderRef.current.state !== 'inactive') {
       cancelRecordingRef.current = false;
       recorderRef.current.stop();
@@ -214,6 +285,13 @@ export function SoundSettingsModal({
   };
 
   const handleCancelRecording = () => {
+    if (isNativeAndroid()) {
+      cleanupRecorderResources();
+      setIsRecording(false);
+      void CustomSound.cancelRecording().catch(() => undefined);
+      return;
+    }
+
     if (recorderRef.current && recorderRef.current.state !== 'inactive') {
       cancelRecordingRef.current = true;
       recorderRef.current.stop();
@@ -238,13 +316,32 @@ export function SoundSettingsModal({
 
     try {
       const soundId = createCustomSoundId('file');
-      await saveAudioBlob(soundId, file);
       const displayName = stripFileExtension(file.name) || '本地歌曲';
+      const mimeType = file.type || 'audio/mpeg';
+      let androidUri: string | undefined;
+      let androidChannelId: string | undefined;
+
+      if (isNativeAndroid()) {
+        const base64Data = await blobToBase64(file);
+        const registered = await CustomSound.registerCustomSound({
+          soundId,
+          name: displayName,
+          mimeType,
+          base64Data,
+        });
+        androidUri = registered.contentUri;
+        androidChannelId = registered.channelId;
+      } else {
+        await saveAudioBlob(soundId, file);
+      }
+
       onAddCustomSound({
         id: soundId,
         name: displayName,
         source: 'file',
-        mimeType: file.type || 'audio/mpeg',
+        mimeType,
+        ...(androidUri ? { androidUri } : {}),
+        ...(androidChannelId ? { androidChannelId } : {}),
         createdAt: Date.now(),
       });
       setStatusMsg(`已添加「${displayName}」，可试听、设为全局默认或给单条任务使用`);
@@ -257,6 +354,12 @@ export function SoundSettingsModal({
     if (playingId === sound.id) {
       stopActiveSound();
       setPlayingId(null);
+    }
+    if (isNativeAndroid() && (sound.androidChannelId || sound.androidUri)) {
+      await CustomSound.removeCustomSound({
+        channelId: sound.androidChannelId,
+        contentUri: sound.androidUri,
+      }).catch(() => undefined);
     }
     await deleteAudioBlob(sound.id);
     onDeleteCustomSound(sound.id);

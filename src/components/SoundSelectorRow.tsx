@@ -35,7 +35,7 @@ export function SoundSelectorRow({
       return;
     }
     setIsPlaying(true);
-    await playSoundById(effectiveId, () => setIsPlaying(false));
+    await playSoundById(effectiveId, () => setIsPlaying(false), customSounds);
   };
 
   return (

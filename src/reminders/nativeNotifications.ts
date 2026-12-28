@@ -3,13 +3,55 @@ import {
   LocalNotifications,
   type LocalNotificationSchema,
 } from '@capacitor/local-notifications';
+import { resolveEffectiveSoundId } from '../storage/soundStorage';
 import { formatTimeRange } from '../storage/taskStorage';
+import { CustomSoundMeta, DEFAULT_SOUND_ID } from '../types/sound';
 import { MemoTask } from '../types/task';
 import { parseDateKey } from '../utils/date';
+import { CustomSound } from './customSoundPlugin';
 
-const REMINDER_CHANNEL_ID = 'paper_memo_reminders';
 const REMINDER_ACTION_TYPE_ID = 'PAPER_MEMO_REMINDER_ACTIONS';
 const COMPLETE_ACTION_ID = 'COMPLETE_TASK';
+
+export const BUILTIN_ANDROID_CHANNELS: Record<
+  string,
+  { channelId: string; name: string; description: string; sound?: string }
+> = {
+  'builtin:chime': {
+    channelId: 'paper_memo_sound_chime',
+    name: '计划提醒 · 清脆叮咚',
+    description: '到达计划开始时间时播放清脆叮咚并弹出横幅',
+    sound: 'memo_chime.wav',
+  },
+  'builtin:system': {
+    channelId: 'paper_memo_sound_system',
+    name: '计划提醒 · 系统默认音',
+    description: '跟随手机默认通知提示音弹出横幅',
+  },
+  'builtin:windbell': {
+    channelId: 'paper_memo_sound_windbell',
+    name: '计划提醒 · 温柔风铃',
+    description: '到达计划开始时间时播放温柔风铃并弹出横幅',
+    sound: 'memo_windbell.wav',
+  },
+  'builtin:marimba': {
+    channelId: 'paper_memo_sound_marimba',
+    name: '计划提醒 · 木琴轻敲',
+    description: '到达计划开始时间时播放木琴轻敲并弹出横幅',
+    sound: 'memo_marimba.wav',
+  },
+  'builtin:triad': {
+    channelId: 'paper_memo_sound_triad',
+    name: '计划提醒 · 活力三连音',
+    description: '到达计划开始时间时播放活力三连音并弹出横幅',
+    sound: 'memo_triad.wav',
+  },
+  'builtin:silent': {
+    channelId: 'paper_memo_sound_silent',
+    name: '计划提醒 · 仅震动静音',
+    description: '仅弹窗与震动，不播放提示音',
+  },
+};
 
 export interface NativePermissionOverview {
   isNative: boolean;
@@ -49,11 +91,40 @@ export function parseTaskStartDate(task: MemoTask): Date | null {
 }
 
 /**
+ * 按「局部任务声音 > 全局默认声音」解析安卓系统通知渠道 ID
+ */
+export function resolveAndroidChannelId(
+  task: Pick<MemoTask, 'soundId'>,
+  defaultSoundId: string = DEFAULT_SOUND_ID,
+  customSounds: ReadonlyArray<CustomSoundMeta> = []
+): string {
+  const effectiveSoundId = resolveEffectiveSoundId(
+    task.soundId,
+    defaultSoundId,
+    customSounds
+  );
+
+  const builtIn = BUILTIN_ANDROID_CHANNELS[effectiveSoundId];
+  if (builtIn) {
+    return builtIn.channelId;
+  }
+
+  const custom = customSounds.find((item) => item.id === effectiveSoundId);
+  if (custom?.androidChannelId) {
+    return custom.androidChannelId;
+  }
+
+  return BUILTIN_ANDROID_CHANNELS[DEFAULT_SOUND_ID].channelId;
+}
+
+/**
  * 构建即将触发的安卓本地通知列表（纯函数，便于验证核心调度逻辑）
  */
 export function buildUpcomingAndroidNotifications(
   tasks: MemoTask[],
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  defaultSoundId: string = DEFAULT_SOUND_ID,
+  customSounds: ReadonlyArray<CustomSoundMeta> = []
 ): LocalNotificationSchema[] {
   const result: LocalNotificationSchema[] = [];
 
@@ -66,12 +137,13 @@ export function buildUpcomingAndroidNotifications(
     const body = rangeText
       ? `该去做：${task.title}（${rangeText}）`
       : `该去做：${task.title}`;
+    const channelId = resolveAndroidChannelId(task, defaultSoundId, customSounds);
 
     result.push({
       id: hashTaskIdToNotificationId(task.id),
       title: '纸笺计划 · 到点提醒',
       body,
-      channelId: REMINDER_CHANNEL_ID,
+      channelId,
       actionTypeId: REMINDER_ACTION_TYPE_ID,
       autoCancel: true,
       foreground: true,
@@ -90,21 +162,29 @@ export function buildUpcomingAndroidNotifications(
 }
 
 /**
- * 初始化高优先级通知渠道（支持锁屏显示、响铃、震动、顶部横幅弹窗）和通知快捷按钮
+ * 初始化 6 个高优先级内置铃声渠道（含静音震动渠道）与通知快捷按钮
  */
 export async function initAndroidNotificationChannel(): Promise<void> {
   if (!isNativeAndroid()) return;
 
-  await LocalNotifications.createChannel({
-    id: REMINDER_CHANNEL_ID,
-    name: '计划到点提醒',
-    description: '到达计划开始时间时弹出横幅提醒（类似微信通知）',
-    importance: 4, // Android IMPORTANCE_HIGH：横幅弹窗 + 提示音 + 震动
-    visibility: 1, // Android VISIBILITY_PUBLIC：锁屏可见
-    vibration: true,
-    lights: true,
-    lightColor: '#2F694C',
-  });
+  for (const [soundId, cfg] of Object.entries(BUILTIN_ANDROID_CHANNELS)) {
+    if (soundId === 'builtin:silent') {
+      await CustomSound.ensureSilentChannel();
+      continue;
+    }
+
+    await LocalNotifications.createChannel({
+      id: cfg.channelId,
+      name: cfg.name,
+      description: cfg.description,
+      importance: 4, // Android IMPORTANCE_HIGH：横幅弹窗 + 提示音 + 震动
+      visibility: 1, // Android VISIBILITY_PUBLIC：锁屏可见
+      vibration: true,
+      lights: true,
+      lightColor: '#2F694C',
+      ...(cfg.sound ? { sound: cfg.sound } : {}),
+    });
+  }
 
   await LocalNotifications.registerActionTypes({
     types: [
@@ -154,9 +234,13 @@ export async function requestAndroidNotificationPermissions(): Promise<NativePer
 }
 
 /**
- * 将所有未来需要提醒的未完成任务同步到安卓系统闹钟队列
+ * 将所有未来需要提醒的未完成任务同步到安卓系统闹钟队列（带各自对应的声音渠道）
  */
-export async function syncAndroidReminders(tasks: MemoTask[]): Promise<void> {
+export async function syncAndroidReminders(
+  tasks: MemoTask[],
+  defaultSoundId: string = DEFAULT_SOUND_ID,
+  customSounds: ReadonlyArray<CustomSoundMeta> = []
+): Promise<void> {
   if (!isNativeAndroid()) return;
 
   const perm = await LocalNotifications.checkPermissions();
@@ -165,7 +249,12 @@ export async function syncAndroidReminders(tasks: MemoTask[]): Promise<void> {
   }
 
   await LocalNotifications.cancelAll();
-  const notifications = buildUpcomingAndroidNotifications(tasks, Date.now());
+  const notifications = buildUpcomingAndroidNotifications(
+    tasks,
+    Date.now(),
+    defaultSoundId,
+    customSounds
+  );
   if (notifications.length > 0) {
     await LocalNotifications.schedule({ notifications });
   }
