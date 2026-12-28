@@ -1,0 +1,632 @@
+:root {
+  --desk-bg: #e7dfd1;
+  --paper-bg: #faf6ed;
+  --paper-header: #f3ecdc;
+  --paper-rule: #e8dfcd;
+  --paper-margin: rgba(196, 105, 76, 0.24);
+  --paper-border: #ddd2bc;
+
+  --ink-primary: #2a241e;
+  --ink-secondary: #6e6457;
+  --ink-muted: #9f9587;
+  --ink-done: #9b9183;
+
+  --accent-check: #2f694c;
+  --accent-check-hover: #25553d;
+  --accent-terracotta: #b85638;
+  --accent-terracotta-soft: rgba(184, 86, 56, 0.11);
+  --danger-soft: rgba(184, 70, 56, 0.1);
+  --danger-ink: #a93f32;
+
+  --font-sans: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC",
+    -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  font-family: var(--font-sans);
+  color: var(--ink-primary);
+  background-color: var(--desk-bg);
+  -webkit-font-smoothing: antialiased;
+}
+
+.app-stage {
+  min-height: 100%;
+  display: flex;
+  justify-content: center;
+  align-items: stretch;
+  padding: 0;
+}
+
+.notebook-shell {
+  width: 100%;
+  max-width: 460px;
+  min-height: 100dvh;
+  background-color: var(--paper-bg);
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+
+@media (min-width: 520px) {
+  .app-stage {
+    padding: 20px 16px;
+    align-items: center;
+  }
+
+  .notebook-shell {
+    min-height: min(820px, calc(100vh - 40px));
+    max-height: calc(100vh - 40px);
+    border-radius: 18px;
+    border: 1px solid var(--paper-border);
+    box-shadow:
+      0 18px 40px rgba(42, 36, 30, 0.11),
+      0 2px 6px rgba(42, 36, 30, 0.06);
+    overflow: hidden;
+  }
+}
+
+/* 顶部笔记本页眉 */
+.notebook-header {
+  background-color: var(--paper-header);
+  border-bottom: 1.5px solid var(--paper-border);
+  padding: calc(env(safe-area-inset-top, 0px) + 14px) 14px 12px;
+  flex-shrink: 0;
+}
+
+.date-nav-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.nav-arrow-btn {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  border: 1px solid var(--paper-border);
+  background: rgba(255, 253, 248, 0.72);
+  color: var(--ink-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.15s ease, transform 0.1s ease;
+}
+
+.nav-arrow-btn:hover {
+  background: #fffdf8;
+}
+
+.nav-arrow-btn:active {
+  transform: scale(0.95);
+}
+
+.date-picker-trigger {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  font-family: inherit;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 10px;
+  border-radius: 10px;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.date-picker-trigger:hover {
+  background-color: rgba(42, 36, 30, 0.045);
+}
+
+.date-main-line {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.date-title {
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--ink-primary);
+  line-height: 1.25;
+}
+
+.date-relative-tag {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background-color: var(--accent-terracotta-soft);
+  color: var(--accent-terracotta);
+}
+
+.date-sub-line {
+  margin-top: 2px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13px;
+  color: var(--ink-secondary);
+}
+
+.header-meta-row {
+  margin-top: 10px;
+  padding: 0 4px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 28px;
+}
+
+.progress-summary {
+  font-size: 13px;
+  color: var(--ink-secondary);
+}
+
+.progress-summary strong {
+  color: var(--accent-check);
+  font-weight: 600;
+}
+
+.back-today-btn {
+  border: 1px solid rgba(184, 86, 56, 0.42);
+  background: #fffaf5;
+  color: var(--accent-terracotta);
+  font-size: 13px;
+  font-weight: 600;
+  padding: 4px 12px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.back-today-btn:hover {
+  background: #fdeee7;
+}
+
+.year-caption {
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+
+/* 纸页横线清单主体 */
+.notebook-paper {
+  flex: 1;
+  overflow-y: auto;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  background-color: var(--paper-bg);
+  background-image: linear-gradient(
+    90deg,
+    transparent 52px,
+    var(--paper-margin) 52px,
+    var(--paper-margin) 53.5px,
+    transparent 53.5px
+  );
+  background-attachment: local;
+}
+
+.paper-filler {
+  flex: 1;
+  min-height: 168px;
+  background-image: repeating-linear-gradient(
+    to bottom,
+    transparent 0px,
+    transparent 55px,
+    var(--paper-rule) 55px,
+    var(--paper-rule) 56px
+  );
+}
+
+.task-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.task-row {
+  min-height: 56px;
+  display: flex;
+  align-items: center;
+  padding: 6px 10px 6px 6px;
+  border-bottom: 1px solid var(--paper-rule);
+  background-color: transparent;
+  transition: background-color 0.15s ease;
+}
+
+.task-row:hover {
+  background-color: rgba(243, 236, 220, 0.55);
+}
+
+.check-btn {
+  width: 44px;
+  height: 44px;
+  border: none;
+  background: transparent;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.check-box {
+  width: 23px;
+  height: 23px;
+  border-radius: 6px;
+  border: 2px solid #9b8e7b;
+  background-color: #fffdf8;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 0.16s ease, border-color 0.16s ease, transform 0.12s ease;
+}
+
+.check-btn:active .check-box {
+  transform: scale(0.9);
+}
+
+.task-row.is-completed .check-box {
+  background-color: var(--accent-check);
+  border-color: var(--accent-check);
+}
+
+.task-content-wrap {
+  flex: 1;
+  min-width: 0;
+  padding-left: 12px;
+  padding-right: 6px;
+}
+
+.task-title-btn {
+  width: 100%;
+  border: none;
+  background: transparent;
+  padding: 6px 2px;
+  text-align: left;
+  font-family: inherit;
+  font-size: 16.5px;
+  line-height: 1.5;
+  color: var(--ink-primary);
+  cursor: text;
+  word-break: break-word;
+  position: relative;
+}
+
+.task-row.is-completed .task-title-btn {
+  color: var(--ink-done);
+  text-decoration: line-through;
+  text-decoration-thickness: 1.8px;
+  text-decoration-color: #9e9384;
+}
+
+.inline-edit-form {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+}
+
+.inline-edit-input {
+  flex: 1;
+  min-width: 0;
+  font-family: inherit;
+  font-size: 16px;
+  color: var(--ink-primary);
+  background: #fffdf8;
+  border: 1.5px solid var(--accent-check);
+  border-radius: 8px;
+  padding: 6px 10px;
+  outline: none;
+}
+
+.inline-save-btn {
+  border: none;
+  background: var(--accent-check);
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 7px 11px;
+  border-radius: 8px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.delete-btn {
+  width: 36px;
+  height: 36px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.delete-btn:hover {
+  background-color: var(--danger-soft);
+  color: var(--danger-ink);
+}
+
+/* 空页面提示 */
+.empty-paper-state {
+  padding: 64px 24px 32px 68px;
+  color: var(--ink-secondary);
+}
+
+.empty-paper-title {
+  margin: 0 0 8px;
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.empty-paper-desc {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--ink-muted);
+}
+
+/* 底部输入栏 */
+.composer-bar {
+  flex-shrink: 0;
+  background-color: var(--paper-header);
+  border-top: 1.5px solid var(--paper-border);
+  padding: 12px 14px calc(env(safe-area-inset-bottom, 0px) + 12px);
+}
+
+.composer-form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.composer-input {
+  flex: 1;
+  min-width: 0;
+  height: 46px;
+  padding: 0 14px;
+  font-family: inherit;
+  font-size: 16px;
+  color: var(--ink-primary);
+  background-color: #fffdf8;
+  border: 1.5px solid var(--paper-border);
+  border-radius: 12px;
+  outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.composer-input::placeholder {
+  color: var(--ink-muted);
+}
+
+.composer-input:focus {
+  border-color: var(--accent-check);
+  box-shadow: 0 0 0 3px rgba(47, 105, 76, 0.12);
+}
+
+.composer-submit-btn {
+  height: 46px;
+  padding: 0 18px;
+  border: none;
+  border-radius: 12px;
+  background-color: var(--accent-check);
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.15s ease, opacity 0.15s ease, transform 0.1s ease;
+}
+
+.composer-submit-btn:hover:not(:disabled) {
+  background-color: var(--accent-check-hover);
+}
+
+.composer-submit-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.composer-submit-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* 纸质风格日历选择弹窗 */
+.calendar-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  background-color: rgba(42, 36, 30, 0.38);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+}
+
+.calendar-sheet {
+  width: 100%;
+  max-width: 348px;
+  background-color: var(--paper-bg);
+  border: 1.5px solid var(--paper-border);
+  border-radius: 16px;
+  box-shadow: 0 16px 36px rgba(42, 36, 30, 0.22);
+  padding: 16px 14px 14px;
+}
+
+.calendar-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.calendar-nav-group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.calendar-nav-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  border: 1px solid var(--paper-border);
+  background: #fffdf8;
+  color: var(--ink-primary);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.calendar-nav-btn:hover {
+  background-color: var(--paper-header);
+}
+
+.calendar-month-label {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
+.calendar-weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  margin-bottom: 6px;
+}
+
+.calendar-weekday {
+  text-align: center;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-muted);
+  padding: 4px 0;
+}
+
+.calendar-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 4px;
+}
+
+.calendar-day-btn {
+  height: 40px;
+  border: 1.5px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--ink-primary);
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  position: relative;
+  transition: background-color 0.12s ease;
+}
+
+.calendar-day-btn:hover {
+  background-color: var(--paper-header);
+}
+
+.calendar-day-btn.is-outside {
+  color: #bfb5a6;
+}
+
+.calendar-day-btn.is-today {
+  border-color: rgba(184, 86, 56, 0.55);
+  color: var(--accent-terracotta);
+  font-weight: 700;
+}
+
+.calendar-day-btn.is-selected {
+  background-color: var(--accent-check);
+  border-color: var(--accent-check);
+  color: #ffffff;
+  font-weight: 700;
+}
+
+.calendar-day-num {
+  line-height: 1;
+}
+
+.calendar-task-dot {
+  width: 4.5px;
+  height: 4.5px;
+  border-radius: 50%;
+  background-color: var(--accent-check);
+}
+
+.calendar-day-btn.is-selected .calendar-task-dot {
+  background-color: #ffffff;
+}
+
+.calendar-footer {
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px solid var(--paper-rule);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.calendar-today-btn {
+  border: 1px solid rgba(184, 86, 56, 0.42);
+  background: #fffaf5;
+  color: var(--accent-terracotta);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 6px 14px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.calendar-close-btn {
+  border: 1px solid var(--paper-border);
+  background: #fffdf8;
+  color: var(--ink-secondary);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 6px 14px;
+  border-radius: 999px;
+  cursor: pointer;
+}
