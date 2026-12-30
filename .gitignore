@@ -8,6 +8,10 @@
 
 # 依赖与构建产物
 node_modules/
+desktop/node_modules/
+desktop/build-assets/
+desktop/renderer-dist/
+desktop/release/
 dist/
 sync-worker/dist/
 .cf/
@@ -15,10 +19,12 @@ sync-worker/dist/
 .vite/
 *.tsbuildinfo
 
-# 安卓构建产物与本地生成工程（由 CI 脚本自动生成，避免把默认图标 PNG 带进 Git）
+# 安卓与桌面安装包构建产物（由 CI 脚本自动生成，避免把默认图标 PNG / EXE 带进 Git）
 android/
 *.apk
 *.aab
+*.exe
+*.blockmap
 *.keystore
 *.jks
 

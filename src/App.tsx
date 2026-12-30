@@ -6,6 +6,11 @@ import { SoundSettingsModal } from './components/SoundSettingsModal';
 import { SyncRunStatus, SyncSettingsModal } from './components/SyncSettingsModal';
 import { TaskEditorModal } from './components/TaskEditorModal';
 import {
+  isElectronDesktop,
+  listenDesktopSyncNow,
+  showDesktopReminderNotification,
+} from './reminders/desktopBridge';
+import {
   checkAndroidNotificationPermissions,
   initAndroidNotificationChannel,
   listenAndroidNotificationActions,
@@ -273,8 +278,10 @@ export function App() {
     window.addEventListener('focus', handleFocus);
     window.addEventListener('online', handleOnline);
 
+    // 桌面端最小化到托盘后仍保持温和后台轮询，确保手机新增的定时提醒能在电脑按点弹出
+    const isDesktop = isElectronDesktop();
     const pollTimer = window.setInterval(() => {
-      if (document.visibilityState === 'visible') {
+      if (document.visibilityState === 'visible' || isDesktop) {
         void performSync();
       }
     }, AUTO_SYNC_POLL_MS);
@@ -286,6 +293,18 @@ export function App() {
       window.clearInterval(pollTimer);
     };
   }, [syncConfig.enabled, syncConfig.token, syncAuthFailed, performSync]);
+
+  // 响应电脑端右下角托盘菜单的「立即同步云端」
+  useEffect(() => {
+    return listenDesktopSyncNow(() => {
+      if (syncConfigRef.current.enabled && syncConfigRef.current.token.trim()) {
+        setSyncAuthFailed(false);
+        void performSync();
+      } else {
+        setIsSyncModalOpen(true);
+      }
+    });
+  }, [performSync]);
 
   useEffect(() => {
     void syncAndroidReminders(
@@ -346,6 +365,7 @@ export function App() {
         soundSettings.defaultSoundId,
         customSounds
       );
+      void showDesktopReminderNotification(firstDue, effectiveSoundId);
       void playSoundById(effectiveSoundId, undefined, customSounds);
     };
 

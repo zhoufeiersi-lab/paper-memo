@@ -7,7 +7,9 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
-    "test": "vitest run"
+    "test": "vitest run",
+    "desktop:start": "npm run build && npm --prefix desktop start",
+    "desktop:build:win": "npm --prefix desktop run build:win"
   },
   "dependencies": {
     "@capacitor/core": "^9.2.1",

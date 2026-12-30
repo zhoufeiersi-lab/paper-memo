@@ -1,0 +1,73 @@
+name: Build Windows Desktop App
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: 拉取代码
+        uses: actions/checkout@v4
+
+      - name: 配置 Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: 安装前端依赖
+        run: npm ci
+
+      - name: 运行核心功能测试
+        run: npm test
+
+      - name: 安装桌面端依赖
+        working-directory: desktop
+        run: npm ci
+
+      - name: 构建前端并打包 Windows 安装包与便携版
+        working-directory: desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npm run build:win
+
+      - name: 校验产物文件
+        shell: pwsh
+        run: |
+          Get-ChildItem desktop/release/*.exe | Select-Object Name, Length
+
+      - name: 上传构建产物（Actions Artifact）
+        uses: actions/upload-artifact@v4
+        with:
+          name: paper-memo-windows-exe
+          path: |
+            desktop/release/paper-memo-windows-setup.exe
+            desktop/release/paper-memo-windows-portable.exe
+
+      - name: 发布到 GitHub Releases 生成直链下载
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "latest-windows"
+          $setup = "desktop/release/paper-memo-windows-setup.exe"
+          $portable = "desktop/release/paper-memo-windows-portable.exe"
+          $ErrorActionPreference = "Continue"
+          gh release view $tag *> $null
+          $exists = ($LASTEXITCODE -eq 0)
+          $ErrorActionPreference = "Stop"
+          if ($exists) {
+            gh release upload $tag $setup $portable --clobber
+          } else {
+            gh release create $tag $setup $portable `
+              --title "纸笺计划 · 最新 Windows 桌面版" `
+              --notes "提供两个版本（任选其一即可）：`n- paper-memo-windows-setup.exe：标准安装版（推荐，支持桌面快捷方式、右下角托盘常驻与开机自启）`n- paper-memo-windows-portable.exe：免安装绿色便携版（双击直接打开）`n`n打开后点右上角「云同步」填入个人同步口令，即可与安卓手机端自动同步数据。"
+          }

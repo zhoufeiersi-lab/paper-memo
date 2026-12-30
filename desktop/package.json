@@ -1,0 +1,66 @@
+{
+  "name": "paper-memo-desktop",
+  "productName": "纸笺计划",
+  "version": "0.1.0",
+  "private": true,
+  "description": "纸笺计划 Windows 独立桌面端（支持右下角托盘常驻、桌面提醒与云端自动同步）",
+  "main": "src/main.cjs",
+  "scripts": {
+    "generate-icon": "node scripts/generate-icon.mjs",
+    "prepare-assets": "node scripts/prepare-build.mjs",
+    "start": "npm run generate-icon && electron .",
+    "build:win": "npm run prepare-assets && electron-builder --win",
+    "build:win-dir": "npm run prepare-assets && electron-builder --win --dir"
+  },
+  "devDependencies": {
+    "electron": "^45.8.3",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.zhoufeiersi.papermemo",
+    "productName": "纸笺计划",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "src/**/*",
+      "renderer-dist/**/*",
+      "build-assets/icon.png",
+      "build-assets/tray.png",
+      "build-assets/icon.ico",
+      "package.json"
+    ],
+    "win": {
+      "icon": "build-assets/icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "artifactName": "paper-memo-windows-setup.exe",
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "纸笺计划",
+      "installerLanguages": [
+        "zh_CN"
+      ],
+      "language": "2052"
+    },
+    "portable": {
+      "artifactName": "paper-memo-windows-portable.exe"
+    }
+  }
+}
