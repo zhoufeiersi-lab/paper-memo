@@ -9,6 +9,9 @@
 # 依赖与构建产物
 node_modules/
 dist/
+sync-worker/dist/
+.cf/
+.wrangler/
 .vite/
 *.tsbuildinfo
 
