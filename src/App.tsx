@@ -1,8 +1,9 @@
-import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DatePickerModal } from './components/DatePickerModal';
 import { ReminderBanner } from './components/ReminderBanner';
 import { SoundSelectorRow } from './components/SoundSelectorRow';
 import { SoundSettingsModal } from './components/SoundSettingsModal';
+import { SyncRunStatus, SyncSettingsModal } from './components/SyncSettingsModal';
 import { TaskEditorModal } from './components/TaskEditorModal';
 import {
   checkAndroidNotificationPermissions,
@@ -26,20 +27,38 @@ import {
   saveSoundSettings,
 } from './storage/soundStorage';
 import {
-  addTask,
+  clearSoundFromTasks,
+  completeTask,
+  createTask,
   deleteTask,
   formatTimeRange,
+  getActiveTasks,
   getTasksForDate,
   loadTasks,
+  nextTimestamp,
   saveTasks,
   toggleTask,
   updateTask,
   validateTimeRange,
 } from './storage/taskStorage';
+import { applySyncExchange, exchangeCloudSync } from './sync/syncService';
+import {
+  loadSyncConfig,
+  loadSyncMeta,
+  normalizeApiUrl,
+  saveSyncConfig,
+  saveSyncMeta,
+  SyncConfig,
+  SyncMeta,
+} from './sync/syncStorage';
 import { CustomSoundMeta, DEFAULT_SOUND_ID, SoundSettings } from './types/sound';
 import { MemoTask, TaskScheduleInput } from './types/task';
 import { getDateHeaderInfo, getTodayKey, shiftDateKey } from './utils/date';
 import './styles/notebook.css';
+
+const AUTO_SYNC_DEBOUNCE_MS = 800;
+const AUTO_SYNC_POLL_MS = 30_000;
+const FOREGROUND_SYNC_COOLDOWN_MS = 3_000;
 
 export function App() {
   const [selectedDate, setSelectedDate] = useState<string>(() => getTodayKey());
@@ -50,6 +69,13 @@ export function App() {
   const [customSounds, setCustomSounds] = useState<CustomSoundMeta[]>(() =>
     loadCustomSounds()
   );
+
+  // 云同步配置与状态
+  const [syncConfig, setSyncConfig] = useState<SyncConfig>(() => loadSyncConfig());
+  const [syncMeta, setSyncMeta] = useState<SyncMeta>(() => loadSyncMeta());
+  const [syncStatus, setSyncStatus] = useState<SyncRunStatus>('idle');
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [syncAuthFailed, setSyncAuthFailed] = useState(false);
 
   // 底部新建栏状态
   const [draftTitle, setDraftTitle] = useState('');
@@ -64,13 +90,27 @@ export function App() {
   const [editingTask, setEditingTask] = useState<MemoTask | null>(null);
   const [isCalendarOpen, setIsCalendarOpen] = useState(false);
   const [isSoundModalOpen, setIsSoundModalOpen] = useState(false);
+  const [isSyncModalOpen, setIsSyncModalOpen] = useState(false);
   const [activeReminder, setActiveReminder] = useState<MemoTask | null>(null);
   const [nativePerm, setNativePerm] = useState<NativePermissionOverview>({
     isNative: false,
     displayGranted: true,
     exactAlarmGranted: true,
   });
+
   const notifiedKeysRef = useRef<Set<string>>(new Set());
+  const tasksRef = useRef(tasks);
+  const soundSettingsRef = useRef(soundSettings);
+  const syncConfigRef = useRef(syncConfig);
+  const syncMetaRef = useRef(syncMeta);
+  const syncInFlightRef = useRef(false);
+  const syncQueuedRef = useRef(false);
+  const lastForegroundSyncAtRef = useRef(0);
+
+  tasksRef.current = tasks;
+  soundSettingsRef.current = soundSettings;
+  syncConfigRef.current = syncConfig;
+  syncMetaRef.current = syncMeta;
 
   useEffect(() => {
     saveTasks(tasks);
@@ -83,6 +123,169 @@ export function App() {
   useEffect(() => {
     saveCustomSounds(customSounds);
   }, [customSounds]);
+
+  useEffect(() => {
+    saveSyncConfig(syncConfig);
+  }, [syncConfig]);
+
+  useEffect(() => {
+    saveSyncMeta(syncMeta);
+  }, [syncMeta]);
+
+  const markTasksDirty = useCallback((taskIds: string[]) => {
+    if (taskIds.length === 0) return;
+    setSyncMeta((prev) => {
+      const merged = new Set(prev.dirtyTaskIds);
+      let changed = false;
+      for (const id of taskIds) {
+        if (!merged.has(id)) {
+          merged.add(id);
+          changed = true;
+        }
+      }
+      return changed ? { ...prev, dirtyTaskIds: Array.from(merged) } : prev;
+    });
+  }, []);
+
+  const markSettingsDirty = useCallback(() => {
+    setSyncMeta((prev) => (prev.dirtySettings ? prev : { ...prev, dirtySettings: true }));
+  }, []);
+
+  const performSync = useCallback(async () => {
+    const activeConfig = syncConfigRef.current;
+    if (!activeConfig.enabled || !activeConfig.token.trim()) return;
+
+    if (syncInFlightRef.current) {
+      syncQueuedRef.current = true;
+      return;
+    }
+
+    syncInFlightRef.current = true;
+    setSyncStatus('syncing');
+
+    try {
+      const result = await exchangeCloudSync({
+        config: activeConfig,
+        meta: syncMetaRef.current,
+        localTasks: tasksRef.current,
+        localSettings: soundSettingsRef.current,
+      });
+
+      // 防止用户在同步途中已切换/关闭同步配置，丢弃过时结果
+      const currentConfig = syncConfigRef.current;
+      if (
+        !currentConfig.enabled ||
+        currentConfig.token !== activeConfig.token ||
+        currentConfig.apiUrl !== activeConfig.apiUrl
+      ) {
+        return;
+      }
+
+      if (!result.ok) {
+        setSyncStatus('error');
+        setSyncError(result.error);
+        if (result.authFailed) {
+          setSyncAuthFailed(true);
+        }
+        return;
+      }
+
+      const applied = applySyncExchange({
+        latestTasks: tasksRef.current,
+        latestSettings: soundSettingsRef.current,
+        latestMeta: syncMetaRef.current,
+        exchange: result,
+      });
+
+      tasksRef.current = applied.tasks;
+      soundSettingsRef.current = applied.settings;
+      syncMetaRef.current = applied.meta;
+
+      setTasks(applied.tasks);
+      setSoundSettings(applied.settings);
+      setSyncMeta(applied.meta);
+      setSyncStatus('synced');
+      setSyncError(null);
+      setSyncAuthFailed(false);
+    } finally {
+      syncInFlightRef.current = false;
+      if (syncQueuedRef.current) {
+        syncQueuedRef.current = false;
+        void performSync();
+      }
+    }
+  }, []);
+
+  // 开启同步或配置变化后立即同步一次
+  useEffect(() => {
+    if (!syncConfig.enabled || !syncConfig.token.trim()) {
+      setSyncStatus('idle');
+      setSyncError(null);
+      setSyncAuthFailed(false);
+      return;
+    }
+    void performSync();
+  }, [syncConfig.enabled, syncConfig.apiUrl, syncConfig.token, performSync]);
+
+  // 本机有待推送变更时，短防抖自动推送到云端
+  useEffect(() => {
+    if (!syncConfig.enabled || !syncConfig.token.trim() || syncAuthFailed) return;
+    if (syncMeta.dirtyTaskIds.length === 0 && !syncMeta.dirtySettings) return;
+
+    const timer = window.setTimeout(() => {
+      void performSync();
+    }, AUTO_SYNC_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [
+    syncConfig.enabled,
+    syncConfig.token,
+    syncAuthFailed,
+    syncMeta.dirtyTaskIds,
+    syncMeta.dirtySettings,
+    performSync,
+  ]);
+
+  // 切回前台、窗口聚焦、网络恢复与后台温和轮询自动拉取另一端改动
+  useEffect(() => {
+    if (!syncConfig.enabled || !syncConfig.token.trim() || syncAuthFailed) return;
+
+    const triggerForegroundSync = (force = false) => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      const now = Date.now();
+      const hasDirty =
+        syncMetaRef.current.dirtyTaskIds.length > 0 || syncMetaRef.current.dirtySettings;
+      if (!force && !hasDirty && now - lastForegroundSyncAtRef.current < FOREGROUND_SYNC_COOLDOWN_MS) {
+        return;
+      }
+      lastForegroundSyncAtRef.current = now;
+      void performSync();
+    };
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        triggerForegroundSync();
+      }
+    };
+    const handleFocus = () => triggerForegroundSync();
+    const handleOnline = () => triggerForegroundSync(true);
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('focus', handleFocus);
+    window.addEventListener('online', handleOnline);
+
+    const pollTimer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void performSync();
+      }
+    }, AUTO_SYNC_POLL_MS);
+
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('focus', handleFocus);
+      window.removeEventListener('online', handleOnline);
+      window.clearInterval(pollTimer);
+    };
+  }, [syncConfig.enabled, syncConfig.token, syncAuthFailed, performSync]);
 
   useEffect(() => {
     void syncAndroidReminders(
@@ -105,11 +308,8 @@ export function App() {
           setNativePerm(status);
         }
         const handle = await listenAndroidNotificationActions((taskId) => {
-          setTasks((prev) =>
-            prev.map((task) =>
-              task.id === taskId ? { ...task, completed: true } : task
-            )
-          );
+          setTasks((prev) => completeTask(prev, taskId));
+          markTasksDirty([taskId]);
         });
         if (handle) {
           actionListenerCleanup = () => {
@@ -126,7 +326,7 @@ export function App() {
       active = false;
       actionListenerCleanup?.();
     };
-  }, []);
+  }, [markTasksDirty]);
 
   // 每秒检查一次是否到达提醒时间，并按「局部 > 全局」优先级播放对应声音
   useEffect(() => {
@@ -155,11 +355,15 @@ export function App() {
   }, [tasks, soundSettings.defaultSoundId, customSounds]);
 
   const dateInfo = useMemo(() => getDateHeaderInfo(selectedDate), [selectedDate]);
+  const activeTasks = useMemo(() => getActiveTasks(tasks), [tasks]);
   const dayTasks = useMemo(
     () => getTasksForDate(tasks, selectedDate),
     [tasks, selectedDate]
   );
-  const taskDates = useMemo(() => new Set(tasks.map((t) => t.date)), [tasks]);
+  const taskDates = useMemo(
+    () => new Set(activeTasks.map((t) => t.date)),
+    [activeTasks]
+  );
 
   const completedCount = useMemo(
     () => dayTasks.filter((item) => item.completed).length,
@@ -203,17 +407,22 @@ export function App() {
       return;
     }
 
-    setTasks((prev) =>
-      addTask(prev, selectedDate, draftTitle, {
-        startTime: draftStartTime || undefined,
-        endTime: draftEndTime || undefined,
-        remindAtStart: Boolean(draftStartTime && draftRemindAtStart),
-        soundId: draftStartTime && draftRemindAtStart ? draftSoundId : undefined,
-      })
-    );
+    const created = createTask(selectedDate, draftTitle, {
+      startTime: draftStartTime || undefined,
+      endTime: draftEndTime || undefined,
+      remindAtStart: Boolean(draftStartTime && draftRemindAtStart),
+      soundId: draftStartTime && draftRemindAtStart ? draftSoundId : undefined,
+    });
+    setTasks((prev) => [...prev, created]);
+    markTasksDirty([created.id]);
     setDraftTitle('');
     resetDraftSchedule();
     setIsTimePanelOpen(false);
+  };
+
+  const handleToggleTask = (taskId: string) => {
+    setTasks((prev) => toggleTask(prev, taskId));
+    markTasksDirty([taskId]);
   };
 
   const handleSaveTaskEdit = (
@@ -222,6 +431,12 @@ export function App() {
     schedule: TaskScheduleInput
   ) => {
     setTasks((prev) => updateTask(prev, taskId, title, schedule));
+    markTasksDirty([taskId]);
+  };
+
+  const handleDeleteTask = (taskId: string) => {
+    setTasks((prev) => deleteTask(prev, taskId));
+    markTasksDirty([taskId]);
   };
 
   const handleDateChange = (nextDate: string) => {
@@ -232,11 +447,8 @@ export function App() {
 
   const handleCompleteFromBanner = (taskId: string) => {
     stopActiveSound();
-    setTasks((prev) =>
-      prev.map((task) =>
-        task.id === taskId ? { ...task, completed: true } : task
-      )
-    );
+    setTasks((prev) => completeTask(prev, taskId));
+    markTasksDirty([taskId]);
     setActiveReminder(null);
   };
 
@@ -245,23 +457,56 @@ export function App() {
     setActiveReminder(null);
   };
 
+  const handleChangeDefaultSound = (nextId: string) => {
+    setSoundSettings((prev) => ({
+      defaultSoundId: nextId,
+      updatedAt: nextTimestamp(prev.updatedAt),
+    }));
+    markSettingsDirty();
+  };
+
   const handleAddCustomSound = (meta: CustomSoundMeta) => {
     setCustomSounds((prev) => [meta, ...prev]);
   };
 
   const handleDeleteCustomSound = (soundId: string) => {
     setCustomSounds((prev) => prev.filter((item) => item.id !== soundId));
-    setSoundSettings((prev) =>
-      prev.defaultSoundId === soundId
-        ? { defaultSoundId: DEFAULT_SOUND_ID }
-        : prev
-    );
-    setTasks((prev) =>
-      prev.map((task) =>
-        task.soundId === soundId ? { ...task, soundId: undefined } : task
-      )
-    );
+    if (soundSettingsRef.current.defaultSoundId === soundId) {
+      setSoundSettings((prev) => ({
+        defaultSoundId: DEFAULT_SOUND_ID,
+        updatedAt: nextTimestamp(prev.updatedAt),
+      }));
+      markSettingsDirty();
+    }
+    const affectedTaskIds = tasksRef.current
+      .filter((task) => task.soundId === soundId)
+      .map((task) => task.id);
+    if (affectedTaskIds.length > 0) {
+      setTasks((prev) => clearSoundFromTasks(prev, soundId));
+      markTasksDirty(affectedTaskIds);
+    }
     setDraftSoundId((prev) => (prev === soundId ? undefined : prev));
+  };
+
+  const handleSaveSyncConfig = (nextConfig: SyncConfig) => {
+    const endpointOrTokenChanged =
+      normalizeApiUrl(nextConfig.apiUrl) !== normalizeApiUrl(syncConfig.apiUrl) ||
+      nextConfig.token.trim() !== syncConfig.token.trim();
+
+    if (endpointOrTokenChanged) {
+      setSyncMeta((prev) => ({
+        ...prev,
+        lastServerTime: 0,
+      }));
+    }
+    setSyncAuthFailed(false);
+    setSyncError(null);
+    setSyncConfig(nextConfig);
+  };
+
+  const handleManualSyncNow = () => {
+    setSyncAuthFailed(false);
+    void performSync();
   };
 
   const handleEnableAndroidNotifications = async () => {
@@ -284,6 +529,28 @@ export function App() {
     nativePerm.isNative && (!nativePerm.displayGranted || !nativePerm.exactAlarmGranted);
 
   const isDraftReminderOn = Boolean(draftStartTime && draftRemindAtStart);
+  const pendingSyncCount =
+    syncMeta.dirtyTaskIds.length + (syncMeta.dirtySettings ? 1 : 0);
+
+  const syncPillLabel = !syncConfig.enabled
+    ? '云同步'
+    : syncStatus === 'syncing'
+      ? '同步中'
+      : syncStatus === 'error'
+        ? '未连上'
+        : pendingSyncCount > 0
+          ? '待同步'
+          : '已同步';
+
+  const syncPillStateClass = !syncConfig.enabled
+    ? ''
+    : syncStatus === 'syncing'
+      ? 'is-syncing'
+      : syncStatus === 'error'
+        ? 'is-error'
+        : pendingSyncCount > 0
+          ? 'is-pending'
+          : 'is-synced';
 
   return (
     <div className="app-stage">
@@ -367,6 +634,20 @@ export function App() {
               )}
               <button
                 type="button"
+                className={`sound-header-btn sync-header-btn ${syncPillStateClass}`}
+                onClick={() => setIsSyncModalOpen(true)}
+                title={
+                  syncConfig.enabled
+                    ? syncError || '管理云端自动同步与口令'
+                    : '开启手机与电脑云端自动同步'
+                }
+                aria-label="云端同步设置"
+              >
+                <span className="sync-pill-dot" aria-hidden="true" />
+                <span>{syncPillLabel}</span>
+              </button>
+              <button
+                type="button"
                 className="sound-header-btn"
                 onClick={() => setIsSoundModalOpen(true)}
                 title="设置全局提醒铃声、录音或选择歌曲"
@@ -437,7 +718,7 @@ export function App() {
                     <button
                       type="button"
                       className="check-btn"
-                      onClick={() => setTasks((prev) => toggleTask(prev, task.id))}
+                      onClick={() => handleToggleTask(task.id)}
                       aria-label={task.completed ? `取消完成：${task.title}` : `标记完成：${task.title}`}
                       aria-pressed={task.completed}
                     >
@@ -488,7 +769,7 @@ export function App() {
                     <button
                       type="button"
                       className="delete-btn"
-                      onClick={() => setTasks((prev) => deleteTask(prev, task.id))}
+                      onClick={() => handleDeleteTask(task.id)}
                       aria-label={`删除：${task.title}`}
                       title="删除"
                     >
@@ -679,12 +960,23 @@ export function App() {
           <SoundSettingsModal
             defaultSoundId={soundSettings.defaultSoundId}
             customSounds={customSounds}
-            onChangeDefaultSound={(nextId) =>
-              setSoundSettings({ defaultSoundId: nextId })
-            }
+            onChangeDefaultSound={handleChangeDefaultSound}
             onAddCustomSound={handleAddCustomSound}
             onDeleteCustomSound={handleDeleteCustomSound}
             onClose={() => setIsSoundModalOpen(false)}
+          />
+        )}
+
+        {isSyncModalOpen && (
+          <SyncSettingsModal
+            config={syncConfig}
+            status={syncStatus}
+            lastSyncedAt={syncMeta.lastSyncedAt}
+            pendingCount={pendingSyncCount}
+            errorMessage={syncError}
+            onSaveConfig={handleSaveSyncConfig}
+            onSyncNow={handleManualSyncNow}
+            onClose={() => setIsSyncModalOpen(false)}
           />
         )}
       </main>

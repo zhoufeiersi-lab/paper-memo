@@ -13,6 +13,13 @@ function getDefaultStorage(): StorageLike | null {
   return window.localStorage;
 }
 
+export function nextTimestamp(previous?: number): number {
+  const now = Date.now();
+  return typeof previous === 'number' && Number.isFinite(previous)
+    ? Math.max(now, Math.floor(previous) + 1)
+    : now;
+}
+
 export function normalizeTimeValue(value?: string): string | undefined {
   if (!value) return undefined;
   const trimmed = value.trim();
@@ -64,7 +71,7 @@ function isValidTask(item: unknown): item is MemoTask {
   );
 }
 
-function sanitizeTask(item: MemoTask): MemoTask {
+export function sanitizeTask(item: MemoTask): MemoTask {
   const schedule = normalizeSchedule({
     startTime: typeof item.startTime === 'string' ? item.startTime : undefined,
     endTime: typeof item.endTime === 'string' ? item.endTime : undefined,
@@ -72,14 +79,34 @@ function sanitizeTask(item: MemoTask): MemoTask {
     soundId: typeof item.soundId === 'string' ? item.soundId : undefined,
   });
 
+  const createdAt = Number.isFinite(item.createdAt) ? Math.floor(item.createdAt) : Date.now();
+  const updatedAt =
+    typeof item.updatedAt === 'number' && Number.isFinite(item.updatedAt)
+      ? Math.floor(item.updatedAt)
+      : createdAt;
+  const deletedAt =
+    typeof item.deletedAt === 'number' && Number.isFinite(item.deletedAt)
+      ? Math.floor(item.deletedAt)
+      : null;
+
   return {
     id: item.id,
     date: item.date,
     title: item.title,
     completed: item.completed,
-    createdAt: item.createdAt,
+    createdAt,
+    updatedAt,
+    deletedAt,
     ...schedule,
   };
+}
+
+export function isTaskDeleted(task: Pick<MemoTask, 'deletedAt'>): boolean {
+  return typeof task.deletedAt === 'number' && Number.isFinite(task.deletedAt);
+}
+
+export function getActiveTasks(tasks: MemoTask[]): MemoTask[] {
+  return tasks.filter((task) => !isTaskDeleted(task));
 }
 
 export function loadTasks(storage: StorageLike | null = getDefaultStorage()): MemoTask[] {
@@ -110,19 +137,22 @@ export function createTask(
     typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
       ? crypto.randomUUID()
       : `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+  const now = Date.now();
 
   return {
     id,
     date,
     title,
     completed: false,
-    createdAt: Date.now(),
+    createdAt: now,
+    updatedAt: now,
+    deletedAt: null,
     ...normalizeSchedule(schedule),
   };
 }
 
 export function getTasksForDate(tasks: MemoTask[], dateKey: string): MemoTask[] {
-  return tasks.filter((task) => task.date === dateKey);
+  return tasks.filter((task) => !isTaskDeleted(task) && task.date === dateKey);
 }
 
 export function addTask(
@@ -138,7 +168,25 @@ export function addTask(
 
 export function toggleTask(tasks: MemoTask[], taskId: string): MemoTask[] {
   return tasks.map((task) =>
-    task.id === taskId ? { ...task, completed: !task.completed } : task
+    task.id === taskId
+      ? {
+          ...task,
+          completed: !task.completed,
+          updatedAt: nextTimestamp(task.updatedAt),
+        }
+      : task
+  );
+}
+
+export function completeTask(tasks: MemoTask[], taskId: string): MemoTask[] {
+  return tasks.map((task) =>
+    task.id === taskId && !task.completed
+      ? {
+          ...task,
+          completed: true,
+          updatedAt: nextTimestamp(task.updatedAt),
+        }
+      : task
   );
 }
 
@@ -159,11 +207,33 @@ export function updateTask(
       title,
       completed: task.completed,
       createdAt: task.createdAt,
+      updatedAt: nextTimestamp(task.updatedAt),
+      deletedAt: task.deletedAt ?? null,
       ...cleanSchedule,
     };
   });
 }
 
 export function deleteTask(tasks: MemoTask[], taskId: string): MemoTask[] {
-  return tasks.filter((task) => task.id !== taskId);
+  return tasks.map((task) => {
+    if (task.id !== taskId || isTaskDeleted(task)) return task;
+    const ts = nextTimestamp(task.updatedAt);
+    return {
+      ...task,
+      deletedAt: ts,
+      updatedAt: ts,
+    };
+  });
+}
+
+export function clearSoundFromTasks(tasks: MemoTask[], soundId: string): MemoTask[] {
+  return tasks.map((task) =>
+    task.soundId === soundId
+      ? {
+          ...task,
+          soundId: undefined,
+          updatedAt: nextTimestamp(task.updatedAt),
+        }
+      : task
+  );
 }

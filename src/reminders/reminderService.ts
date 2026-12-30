@@ -25,7 +25,7 @@ export function findDueReminders(
   const timeKey = formatCurrentTimeKey(now);
 
   return tasks.filter((task) => {
-    if (task.completed) return false;
+    if (task.deletedAt || task.completed) return false;
     if (!task.remindAtStart || !task.startTime) return false;
     if (task.date !== dateKey || task.startTime !== timeKey) return false;
     return !notifiedKeys.has(getReminderInstanceKey(task));

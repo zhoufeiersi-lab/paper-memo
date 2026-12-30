@@ -62,6 +62,8 @@ export interface CustomSoundMeta {
 
 export interface SoundSettings {
   defaultSoundId: string;
+  /** 最后修改时间戳（毫秒）；0 表示默认初始态，避免新设备覆盖云端设置 */
+  updatedAt?: number;
 }
 
 export function isBuiltInSoundId(id: string): id is BuiltInSoundId {

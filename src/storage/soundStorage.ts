@@ -24,17 +24,21 @@ function getDefaultStorage(): StorageLike | null {
 export function loadSoundSettings(
   storage: StorageLike | null = getDefaultStorage()
 ): SoundSettings {
-  if (!storage) return { defaultSoundId: DEFAULT_SOUND_ID };
+  if (!storage) return { defaultSoundId: DEFAULT_SOUND_ID, updatedAt: 0 };
   try {
     const raw = storage.getItem(SOUND_SETTINGS_KEY);
-    if (!raw) return { defaultSoundId: DEFAULT_SOUND_ID };
+    if (!raw) return { defaultSoundId: DEFAULT_SOUND_ID, updatedAt: 0 };
     const parsed = JSON.parse(raw) as Partial<SoundSettings>;
     if (typeof parsed.defaultSoundId === 'string' && parsed.defaultSoundId.trim()) {
-      return { defaultSoundId: parsed.defaultSoundId };
+      const updatedAt =
+        typeof parsed.updatedAt === 'number' && Number.isFinite(parsed.updatedAt)
+          ? Math.floor(parsed.updatedAt)
+          : 0;
+      return { defaultSoundId: parsed.defaultSoundId, updatedAt };
     }
-    return { defaultSoundId: DEFAULT_SOUND_ID };
+    return { defaultSoundId: DEFAULT_SOUND_ID, updatedAt: 0 };
   } catch {
-    return { defaultSoundId: DEFAULT_SOUND_ID };
+    return { defaultSoundId: DEFAULT_SOUND_ID, updatedAt: 0 };
   }
 }
 

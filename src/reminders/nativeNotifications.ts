@@ -129,7 +129,7 @@ export function buildUpcomingAndroidNotifications(
   const result: LocalNotificationSchema[] = [];
 
   for (const task of tasks) {
-    if (task.completed || !task.remindAtStart || !task.startTime) continue;
+    if (task.deletedAt || task.completed || !task.remindAtStart || !task.startTime) continue;
     const triggerAt = parseTaskStartDate(task);
     if (!triggerAt || triggerAt.getTime() <= nowMs) continue;
 

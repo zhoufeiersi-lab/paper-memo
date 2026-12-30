@@ -16,6 +16,10 @@ export interface MemoTask {
   soundId?: string;
   /** 创建时间戳（毫秒） */
   createdAt: number;
+  /** 最后修改时间戳（毫秒，用于跨设备合并冲突） */
+  updatedAt: number;
+  /** 软删除时间戳（毫秒）；非空表示已删除墓碑，同步到其他设备后用于隐藏/移除 */
+  deletedAt?: number | null;
 }
 
 export interface TaskScheduleInput {
